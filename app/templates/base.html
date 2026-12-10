@@ -9,7 +9,8 @@
     <!-- Tailwind CSS (compiled locally — works offline) -->
     <link rel="stylesheet" href="{{ url_for('static', filename='css/tailwind.css') }}">
     <!-- Font Awesome Icons -->
-    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <!-- Font Awesome 6.4.0 (bundled locally — icons work offline, same fix as Tailwind) -->
+    <link rel="stylesheet" href="{{ url_for('static', filename='vendor/fontawesome/css/all.min.css') }}">
     <!-- Fraunces (classical display) + Inter (UI), with system fallbacks -->
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -77,19 +78,21 @@
             <i class="fa-solid fa-xmark"></i>
         </button>
 
-        <!-- Sidebar head row: the collapse button lives here now (v7),
-             not on the top bar. Same id, same JS, same behaviour.
-             v8: no brand text here — "Attenova" lives in the top bar. -->
+        <!-- Sidebar head row (fixed): compact 44px row — "Menu" on the
+             left, collapse button on the right. The old head was an
+             empty row with only a right-aligned button, then a second
+             "Menu" heading below it, which left ~90px of dead space
+             above the first link. The label now lives here, once. -->
         <div class="iba-sidebar-head">
+            <span class="iba-sidebar-head-title">Menu</span>
             <button id="ibaCollapseBtn" type="button" title="Collapse sidebar"
-                    class="btn btn-ghost hidden md:flex w-9 h-9"
+                    class="btn btn-ghost hidden md:flex w-8 h-8"
                     aria-label="Collapse sidebar">
                 <i id="ibaCollapseIcon" class="fa-solid fa-angles-left text-sm"></i>
             </button>
         </div>
 
-        <nav class="flex-1 overflow-y-auto py-3">
-            <p class="iba-nav-section px-5 pb-2 text-xs font-bold uppercase tracking-widest text-slate-400">Menu</p>
+        <nav class="flex-1 overflow-y-auto py-2">
             {% if current_user.is_authenticated %}
             <a href="{{ url_for('dashboard.index') }}" title="Dashboard" data-tip="Dashboard"
                class="iba-nav-link {{ 'iba-active' if request.endpoint == 'dashboard.index' else '' }}
