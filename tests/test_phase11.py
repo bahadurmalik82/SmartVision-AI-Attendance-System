@@ -238,7 +238,8 @@ class Phase11TestCase(unittest.TestCase):
         student = Student.query.filter_by(roll_number='023-24-0001').first()
         self.assertEqual(student.class_group_id, group.id)
         self.assertEqual(student.section, 'Section C')
-        self.assertEqual(student.cms_id, 'CMS-0001')
+        # v11: enrolment no longer generates a CMS ID.
+        self.assertIsNone(student.cms_id)
 
     def test_csv_import_goes_into_the_chosen_class(self):
         self._login_teacher()

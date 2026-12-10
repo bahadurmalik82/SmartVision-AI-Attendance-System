@@ -240,7 +240,12 @@ class Phase9TestCase(unittest.TestCase):
         record.calculate_status(100)
         db.session.add(record)
         db.session.commit()
-        token = self._csrf_token('/analytics/')
+        token = self._csrf_token('/students/')  # v9.3: the correct form
+        # (with its CSRF input) moved to the per-class correct page,
+        # and this student's record has no class — any page's token
+        # works, since CSRF tokens are per-session, not per-page.
+        # (/auth/login cannot be used: it redirects to the dashboard
+        # once logged in, so it has no CSRF input any more.)
         resp = self.client.post(
             f'/analytics/correct/{record.id}',
             data={'status': 'Present', 'minutes_present': '90',

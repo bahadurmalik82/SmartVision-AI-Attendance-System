@@ -455,7 +455,9 @@ class Phase15TestCase(unittest.TestCase):
         rec1 = self._add_record(history, student, 100)
         self._add_record(history, student, 100)
         self._add_record(history, student, 50)   # avg 83.3 = eligible
-        token = self._csrf_token('/analytics/')
+        token = self._csrf_token(
+            f'/analytics/class/{group.id}/correct')  # v9.3: the correct
+        # form (with its CSRF input) moved to the per-class correct page.
         with _smtp_env(**GOOD_ENV):
             resp = self.client.post(
                 f'/analytics/correct/{rec1.id}', data={

@@ -170,7 +170,9 @@ class Phase10TestCase(unittest.TestCase):
             self.assertIn(b'Faculty Portal', resp.data)
 
     # -- Student enrolment credentials --------------------------------------
-    def test_enroll_assigns_cms_id_and_password(self):
+    def test_enroll_assigns_password_not_cms_id(self):
+        # v11: enrolment NO LONGER generates a CMS ID — the Roll
+        # Number is the only student ID, so cms_id stays NULL.
         self._login_teacher()
         token = self._csrf_token('/students/')
         resp = self.client.post('/students/enroll', data={
@@ -181,14 +183,16 @@ class Phase10TestCase(unittest.TestCase):
         self.assertEqual(resp.status_code, 200)
         student = Student.query.filter_by(roll_number='K21-0145').first()
         self.assertIsNotNone(student)
-        self.assertEqual(student.cms_id, 'CMS-0001')
+        self.assertIsNone(student.cms_id)
         self.assertTrue(student.portal_password_hash)
         self.assertTrue(student.portal_password_plain)
         self.assertEqual(len(student.portal_password_plain), 8)
-        self.assertIn(b'CMS-0001', resp.data)
+        self.assertIn(b'K21-0145', resp.data)
+        self.assertNotIn(b'CMS-', resp.data)
         self.assertIn(student.portal_password_plain.encode(), resp.data)
 
-    def test_second_enrolled_student_gets_next_cms_id(self):
+    def test_second_enrolled_student_gets_no_cms_id(self):
+        # v11: neither student gets a CMS ID any more.
         self._login_teacher()
         token = self._csrf_token('/students/')
         for roll, name in [('K21-0145', 'Ahmed Ali'),
@@ -200,8 +204,7 @@ class Phase10TestCase(unittest.TestCase):
                 follow_redirects=True)
             token = self._csrf_token('/students/')
         students = Student.query.order_by(Student.id).all()
-        self.assertEqual([s.cms_id for s in students],
-                         ['CMS-0001', 'CMS-0002'])
+        self.assertEqual([s.cms_id for s in students], [None, None])
         self.assertNotEqual(students[0].portal_password_plain,
                             students[1].portal_password_plain)
 
@@ -234,8 +237,8 @@ class Phase10TestCase(unittest.TestCase):
         self.assertEqual(resp.status_code, 200)
         students = Student.query.order_by(Student.id).all()
         self.assertEqual(len(students), 2)
-        self.assertEqual([s.cms_id for s in students],
-                         ['CMS-0001', 'CMS-0002'])
+        # v11: CSV import assigns passwords, not CMS IDs.
+        self.assertEqual([s.cms_id for s in students], [None, None])
         for s in students:
             self.assertTrue(s.check_portal_password(
                 s.portal_password_plain))
@@ -248,7 +251,8 @@ class Phase10TestCase(unittest.TestCase):
         resp = self.client.post('/student/login', data={
             'cms_id': 'CMS-0001', 'password': 'WrongPass1',
             'csrf_token': token}, follow_redirects=True)
-        self.assertIn(b'Invalid CMS ID or password', resp.data)
+        # v11: the generic failure message says Roll Number now.
+        self.assertIn(b'Invalid Roll Number or password', resp.data)
         self.assertNotIn(b'Ahmed Ali', resp.data)
 
     def test_student_login_unknown_cms_id_is_same_generic_error(self):
@@ -256,7 +260,8 @@ class Phase10TestCase(unittest.TestCase):
         resp = self.client.post('/student/login', data={
             'cms_id': 'CMS-9999', 'password': 'Whatever1',
             'csrf_token': token}, follow_redirects=True)
-        self.assertIn(b'Invalid CMS ID or password', resp.data)
+        # v11: the generic failure message says Roll Number now.
+        self.assertIn(b'Invalid Roll Number or password', resp.data)
 
     def test_student_dashboard_numbers_match_the_database(self):
         student = self._add_student()
@@ -300,7 +305,8 @@ class Phase10TestCase(unittest.TestCase):
         self.client.get('/student/logout', follow_redirects=True)
         # Old password no longer works; new one does.
         resp = self._login_student(password='StudPass1')
-        self.assertIn(b'Invalid CMS ID or password', resp.data)
+        # v11: the generic failure message says Roll Number now.
+        self.assertIn(b'Invalid Roll Number or password', resp.data)
         resp = self._login_student(password='NewPass99')
         self.assertIn(b'Ahmed Ali', resp.data)
 
@@ -425,23 +431,22 @@ class MigrationOnCopyTestCase(unittest.TestCase):
         import shutil
         shutil.rmtree(self.tmpdir, ignore_errors=True)
 
-    def test_backfill_gives_every_student_cms_id_and_password(self):
+    def test_backfill_gives_password_not_cms_id(self):
+        # v11: the backfill assigns passwords only — CMS IDs are
+        # no longer generated, so legacy rows keep cms_id NULL.
         students = Student.query.order_by(Student.id).all()
         self.assertEqual(len(students), 2)
-        self.assertEqual([s.cms_id for s in students],
-                         ['CMS-0001', 'CMS-0002'])
+        self.assertEqual([s.cms_id for s in students], [None, None])
         for s in students:
             self.assertTrue(s.portal_password_hash)
             self.assertTrue(s.portal_password_plain)
             self.assertEqual(len(s.portal_password_plain), 8)
             self.assertTrue(s.check_portal_password(
                 s.portal_password_plain))
-        # NULL counts after backfill must be zero (the skill's rule).
-        null_cms = Student.query.filter(
-            Student.cms_id.is_(None)).count()
+        # NULL password count after backfill must be zero (the
+        # skill's rule); cms_id stays NULL by design in v11.
         null_pw = Student.query.filter(
             Student.portal_password_hash.is_(None)).count()
-        self.assertEqual(null_cms, 0)
         self.assertEqual(null_pw, 0)
         # Legacy students were assigned to the first teacher.
         self.assertTrue(all(s.teacher_id == 1 for s in students))
@@ -459,11 +464,13 @@ class MigrationOnCopyTestCase(unittest.TestCase):
         self.assertEqual(resp.status_code, 200)
         self.assertIn(b'Faculty Portal', resp.data)
 
-    def test_backfilled_legacy_student_can_log_in(self):
+    def test_backfilled_legacy_student_logs_in_with_roll_number(self):
+        # v11: the backfilled student has no CMS ID any more, so
+        # they log in with their Roll Number.
         student = Student.query.filter_by(
             roll_number='K21-0145').first()
         resp = self.client.post('/student/login', data={
-            'cms_id': student.cms_id,
+            'login_id': student.roll_number,
             'password': student.portal_password_plain,
         }, follow_redirects=True)
         self.assertEqual(resp.status_code, 200)

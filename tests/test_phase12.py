@@ -122,15 +122,23 @@ class Phase12TestCase(unittest.TestCase):
 
     # -- (a) no filter: the whole roster shows ------------------------------
     def test_no_filter_shows_all_31_students(self):
-        self._make_roster()
+        students, _session = self._make_roster()
         self._login_teacher()
         resp = self.client.get('/analytics/')
         self.assertEqual(resp.status_code, 200)
         html = resp.get_data(as_text=True)
-        self.assertIn('Student attendance records (31 of 31 shown)', html)
+        # v9.3: the records table moved to the per-class records page,
+        # so the main page shows the class cards + K-Means instead.
+        # The K-Means split still covers the whole 31-student roster.
         self.assertIn('How the class splits — 31 of 31 student(s)', html)
         # No banner: nobody is hidden when nothing is filtered.
         self.assertNotIn('hidden by the current filter', html)
+        # The Section B class page (20 students) shows its own table.
+        group_b_id = students[0].class_group_id
+        resp = self.client.get(f'/analytics/class/{group_b_id}/records')
+        self.assertEqual(resp.status_code, 200)
+        self.assertIn('Student attendance records (20 of 20 shown)',
+                      resp.get_data(as_text=True))
 
     def test_no_filter_hidden_list_is_empty(self):
         self._make_roster()
@@ -141,18 +149,24 @@ class Phase12TestCase(unittest.TestCase):
 
     # -- (b) course filter: only 2 have records ------------------------------
     def test_course_filter_shows_2_of_31_and_names_the_hidden_29(self):
-        self._make_roster()
+        students, _session = self._make_roster()
         self._login_teacher()
         resp = self.client.get('/analytics/?course=Mathematics')
         self.assertEqual(resp.status_code, 200)
         html = resp.get_data(as_text=True)
-        self.assertIn('Student attendance records (2 of 31 shown)', html)
+        # v9.3: the banner stays on the main page; the records table
+        # (with its heading) moved to the per-class records page.
         self.assertIn('Showing 2 of 31 students', html)
         self.assertIn('29 hidden by the current filter', html)
         # A hidden student is named in the banner, not silently dropped.
         self.assertIn('Student 03', html)
         self.assertIn('They have no attendance record for this course/date yet.', html)
         self.assertIn('Clear filters', html)
+        group_b_id = students[0].class_group_id
+        resp = self.client.get(
+            f'/analytics/class/{group_b_id}/records?course=Mathematics')
+        self.assertIn('Student attendance records (2 of 20 shown)',
+                      resp.get_data(as_text=True))
 
     def test_course_filter_hidden_reasons(self):
         self._make_roster()
@@ -174,9 +188,15 @@ class Phase12TestCase(unittest.TestCase):
         resp = self.client.get(f'/analytics/?date={today}')
         self.assertEqual(resp.status_code, 200)
         html = resp.get_data(as_text=True)
-        self.assertIn('Student attendance records (2 of 31 shown)', html)
+        # v9.3: the banner stays on the main page; the records table
+        # (with its heading) moved to the per-class records page.
         self.assertIn('Showing 2 of 31 students', html)
         self.assertIn('29 hidden by the current filter', html)
+        group_b_id = students[0].class_group_id
+        resp = self.client.get(
+            f'/analytics/class/{group_b_id}/records?date={today}')
+        self.assertIn('Student attendance records (2 of 20 shown)',
+                      resp.get_data(as_text=True))
 
     def test_date_with_no_records_shows_0_of_31(self):
         self._make_roster()
@@ -187,15 +207,21 @@ class Phase12TestCase(unittest.TestCase):
 
     # -- (d) section filter -----------------------------------------------------
     def test_section_filter_shows_20_of_31_with_section_reason(self):
-        self._make_roster()
+        students, _session = self._make_roster()
         self._login_teacher()
         resp = self.client.get('/analytics/?section=Section+C')
         self.assertEqual(resp.status_code, 200)
         html = resp.get_data(as_text=True)
-        self.assertIn('Student attendance records (11 of 31 shown)', html)
+        # v9.3: the banner stays on the main page; the records table
+        # (with its heading) moved to the per-class records page.
         self.assertIn('Showing 11 of 31 students', html)
         self.assertIn('20 hidden by the current filter', html)
         self.assertIn('They are outside the current section/student filter.', html)
+        group_c_id = students[20].class_group_id
+        resp = self.client.get(
+            f'/analytics/class/{group_c_id}/records?section=Section+C')
+        self.assertIn('Student attendance records (11 of 11 shown)',
+                      resp.get_data(as_text=True))
 
     def test_section_filter_hidden_reasons(self):
         self._make_roster()

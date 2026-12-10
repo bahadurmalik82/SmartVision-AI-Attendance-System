@@ -124,7 +124,14 @@ class Phase7TestCase(unittest.TestCase):
         yesterday = (date.today() - timedelta(days=1)).isoformat()
         resp = self.client.get(f'/analytics/?date={yesterday}')
         self.assertEqual(resp.status_code, 200)
-        self.assertIn(b'No student records found', resp.data)
+        # v9.3: the records table moved to the per-class records page,
+        # so the main page now says so in the hidden-students banner:
+        # nobody has a record for that date, and both students are
+        # named instead of silently dropped.
+        self.assertIn(b'Showing 0 of 2 students', resp.data)
+        self.assertIn(b'2 hidden by the current filter', resp.data)
+        self.assertIn(b'Ahmed Ali', resp.data)
+        self.assertIn(b'Usman Tariq', resp.data)
 
     # --- Excel export ---
     def test_export_excel_returns_real_xlsx(self):
@@ -148,7 +155,9 @@ class Phase7TestCase(unittest.TestCase):
     # --- Defaulters ---
     def test_defaulters_page_lists_only_below_75(self):
         self._login()
-        resp = self.client.get('/analytics/defaulters')
+        # v9.3: /analytics/defaulters is now the class-cards home page;
+        # the two tables live on the global list page, /defaulters/all.
+        resp = self.client.get('/analytics/defaulters/all')
         self.assertEqual(resp.status_code, 200)
         # v9.1: the page has TWO sections now — the at-risk table still
         # lists only below-threshold students, and eligible students
@@ -178,7 +187,8 @@ class Phase7TestCase(unittest.TestCase):
         self.assertEqual(resp.status_code, 200)
         self.assertIn(b'Email is not configured', resp.data)
 
-    # --- Student portal (v4: CMS ID + password login) ---
+    # --- Student portal (v4: CMS ID + password login; v11: Roll
+    # Number login — the CMS ID is still accepted for legacy rows) ---
     def test_student_portal_lookup(self):
         # Ahmed Ali's credentials were set by _add_student in setUp.
         resp = self.client.post('/student/login', data={
@@ -193,7 +203,8 @@ class Phase7TestCase(unittest.TestCase):
             'cms_id': 'CMS-9999', 'password': 'StudPass1'},
             follow_redirects=True)
         self.assertEqual(resp.status_code, 200)
-        self.assertIn(b'Invalid CMS ID or password', resp.data)
+        # v11: the generic failure message says Roll Number now.
+        self.assertIn(b'Invalid Roll Number or password', resp.data)
         self.assertNotIn(b'Ahmed Ali', resp.data)
 
     def test_old_portal_url_redirects_to_student_login(self):

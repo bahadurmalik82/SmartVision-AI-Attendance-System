@@ -286,7 +286,9 @@ class Phase17TestCase(unittest.TestCase):
         record.calculate_status(100)
         db.session.add(record)
         db.session.commit()
-        token = self._csrf_token('/analytics/')
+        token = self._csrf_token(
+            f'/analytics/class/{group.id}/correct')  # v9.3: the correct
+        # form (with its CSRF input) moved to the per-class correct page.
         resp = self.client.post(
             f'/analytics/correct/{record.id}',
             data={'status': 'Present', 'minutes_present': '90',
@@ -297,7 +299,9 @@ class Phase17TestCase(unittest.TestCase):
         self.assertEqual(fixed.status, 'Present')
         self.assertTrue(fixed.manual_override)
         self.assertEqual(fixed.override_reason, '')
-        html = self.client.get('/analytics/').get_data(as_text=True)
+        # v9.3: the correct form moved to the per-class correct page.
+        html = self.client.get(
+            f'/analytics/class/{group.id}/correct').get_data(as_text=True)
         self.assertIn('Minutes present', html)
         self.assertIn('Reason (optional)', html)
         self.assertNotIn('Reason (required)', html)

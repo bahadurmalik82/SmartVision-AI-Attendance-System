@@ -4,7 +4,7 @@ select-and-send, and the Settings spacing fix.
 Change 1 — search:
   Every student list (Analytics, class page, Defaulters, Non-defaulters)
   has a live search box that filters the shown rows as the teacher
-  types (name, roll no, CMS ID, email, portal password) plus a clear
+  types (name, roll no, email, portal password) plus a clear
   (x) button and a "No students match your search." empty state.
 
 Change 2 — transcript emails:
@@ -183,15 +183,23 @@ class Phase16TestCase(unittest.TestCase):
     # -- Change 1: search boxes ------------------------------------------
     def test_search_box_on_analytics(self):
         self._login_teacher()
-        html = self.client.get('/analytics/').get_data(as_text=True)
-        self.assertIn('data-iba-search="ibaAnalyticsTable"', html)
-        self.assertIn('data-iba-search-clear="ibaAnalyticsTable"', html)
+        # v9.3: the records table (with its live search box) moved to
+        # the per-class records page; the main Analytics page now has
+        # the server-side global search (name="q") instead.
+        html = self.client.get(
+            f'/analytics/class/{self.group.id}/records').get_data(as_text=True)
+        self.assertIn('data-iba-search="ibaClassRecordsTable"', html)
+        self.assertIn('data-iba-search-clear="ibaClassRecordsTable"', html)
         self.assertIn('No students match your search.', html)
         self.assertIn('iba-student-lists.js', html)
-        # The rows carry the searchable fields (roll, name, CMS ID,
-        # email, portal password) even where the columns do not show them.
-        self.assertIn('data-iba-search="023-24-0001 Ali CMS-0001 '
+        # The rows carry the searchable fields (roll, name,
+        # email, portal password) even where the columns do not show
+        # them. v11: CMS ID is gone from the searchable fields.
+        self.assertIn('data-iba-search="023-24-0001 Ali '
                       'ali@example.com Student1"', html)
+        main = self.client.get('/analytics/').get_data(as_text=True)
+        self.assertIn('name="q"', main)
+        self.assertIn('Search any student', main)
 
     def test_search_box_on_class_detail(self):
         self._login_teacher()
@@ -207,8 +215,10 @@ class Phase16TestCase(unittest.TestCase):
     def test_search_boxes_on_defaulters_both_tables(self):
         self._login_teacher()
         self._seed_records()
+        # v9.3: /analytics/defaulters is now the class-cards home page;
+        # the two tables live on the global list page, /defaulters/all.
         html = self.client.get(
-            '/analytics/defaulters').get_data(as_text=True)
+            '/analytics/defaulters/all').get_data(as_text=True)
         self.assertIn('data-iba-search="ibaDefaultersTable"', html)
         self.assertIn('data-iba-search="ibaNonDefaultersTable"', html)
         self.assertIn('No students match your search.', html)
@@ -280,7 +290,8 @@ class Phase16TestCase(unittest.TestCase):
         self._seed_records()
         _mock_smtp_cls, server = self._mock_smtp()
         with _smtp_env(**GOOD_ENV):
-            token = self._csrf_token('/analytics/defaulters')
+            token = self._csrf_token('/analytics/defaulters/all')  # v9.3: the
+            # tables (with their CSRF inputs) moved to the global list page
             resp = self.client.post(
                 f'/analytics/defaulters/transcript/{self.ali.id}',
                 data={'csrf_token': token}, follow_redirects=True)
@@ -300,7 +311,8 @@ class Phase16TestCase(unittest.TestCase):
         self._seed_records()
         _mock_smtp_cls, server = self._mock_smtp()
         with _smtp_env(**GOOD_ENV):
-            token = self._csrf_token('/analytics/defaulters')
+            token = self._csrf_token('/analytics/defaulters/all')  # v9.3: the
+            # tables (with their CSRF inputs) moved to the global list page
             resp = self.client.post(
                 '/analytics/defaulters/transcript-selected',
                 data={'csrf_token': token,
@@ -320,7 +332,8 @@ class Phase16TestCase(unittest.TestCase):
         self._seed_records()
         _mock_smtp_cls, server = self._mock_smtp()
         with _smtp_env(**GOOD_ENV):
-            token = self._csrf_token('/analytics/defaulters')
+            token = self._csrf_token('/analytics/defaulters/all')  # v9.3: the
+            # tables (with their CSRF inputs) moved to the global list page
             resp = self.client.post(
                 '/analytics/defaulters/transcript-selected',
                 data={'csrf_token': token,
@@ -340,7 +353,8 @@ class Phase16TestCase(unittest.TestCase):
         self._login_teacher()
         _mock_smtp_cls, server = self._mock_smtp()
         with _smtp_env(**GOOD_ENV):
-            token = self._csrf_token('/analytics/defaulters')
+            token = self._csrf_token('/analytics/defaulters/all')  # v9.3: the
+            # tables (with their CSRF inputs) moved to the global list page
             resp = self.client.post(
                 '/analytics/defaulters/transcript-selected',
                 data={'csrf_token': token}, follow_redirects=True)
@@ -354,7 +368,8 @@ class Phase16TestCase(unittest.TestCase):
         self._seed_records()
         _mock_smtp_cls, server = self._mock_smtp()
         with _smtp_env():  # no SMTP_* vars: email genuinely unconfigured
-            token = self._csrf_token('/analytics/defaulters')
+            token = self._csrf_token('/analytics/defaulters/all')  # v9.3: the
+            # tables (with their CSRF inputs) moved to the global list page
             resp = self.client.post(
                 f'/analytics/defaulters/transcript/{self.ali.id}',
                 data={'csrf_token': token}, follow_redirects=True)
@@ -372,20 +387,15 @@ class Phase16TestCase(unittest.TestCase):
 
     # -- Change 3: Settings spacing --------------------------------------
     def test_settings_activity_card_inside_container(self):
+        # v9.3: "My recent activity" was removed completely, and the
+        # Settings cards now take the full width (the narrow
+        # max-w-2xl container is gone). The audit log itself still
+        # exists — only the card went.
         self._login_teacher()
         html = self.client.get('/settings/').get_data(as_text=True)
-        start = html.find('space-y-6 max-w-2xl')
-        activity = html.find('My recent activity')
-        self.assertGreater(start, -1, "settings container not found")
-        self.assertGreater(activity, -1, "activity card not found")
-        # Between the container opening and the activity card, more
-        # <div> tags opened than closed: the card is still INSIDE the
-        # container (before the fix the container closed first, so the
-        # counts were equal).
-        before = html[start:activity]
-        self.assertGreater(before.count('<div'), before.count('</div>'),
-                           "activity card is outside the space-y-6 container")
-        self.assertIn('v9.1', html)
+        self.assertNotIn('My recent activity', html)
+        self.assertNotIn('space-y-6 max-w-2xl', html)
+        self.assertIn('v9.3', html)
 
 
 def send_transcript_for_test(student, teacher):
