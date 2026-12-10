@@ -37,7 +37,7 @@
         <i class="fa-solid fa-key text-iba-gold text-lg mt-0.5 flex-shrink-0"></i>
         <div class="text-xs">
             <p class="font-semibold text-slate-700">Student login is automatic</p>
-            <p class="text-slate-500 mt-1 leading-relaxed">When you save a student, the system gives them a unique <strong>CMS ID</strong> (CMS-0001, CMS-0002, ...) and a random <strong>password</strong>. Share both with the student — they log in with them on the Student Portal. You can see every student's CMS ID and password on their class page.</p>
+            <p class="text-slate-500 mt-1 leading-relaxed">When you save a student, the system gives them a random <strong>password</strong>. Share their Roll Number and password with the student — they log in with them on the Student Portal. You can see every student's Roll Number and password on their class page.</p>
         </div>
     </div>
 
@@ -126,7 +126,7 @@
         <h3 class="text-sm font-bold text-slate-900 flex items-center">
             <i class="fa-solid fa-file-csv text-iba-blue mr-2"></i> Bulk Import Students (.csv)
         </h3>
-        <p class="text-xs text-slate-500">Upload a CSV of students to add them all to one class at once. Columns: <code>roll_number, name, department, semester, section, email, password</code> — only roll number and name are required; a blank password means a random one is made for that student. Every imported student gets a CMS ID and password.</p>
+        <p class="text-xs text-slate-500">Upload a CSV of students to add them all to one class at once. Columns: <code>roll_number, name, department, semester, section, email, password</code> — only roll number and name are required; a blank password means a random one is made for that student. Every imported student gets a password, and logs in with their Roll Number.</p>
         <form action="{{ url_for('students.import_csv') }}" method="POST" enctype="multipart/form-data" class="flex flex-col md:flex-row gap-3 items-start md:items-center text-xs">
             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
             <label class="font-semibold text-slate-600">Into class:</label>
@@ -163,10 +163,40 @@
                 {% endfor %}
             </select>
             <input type="file" name="zip_file" accept=".zip" required class="text-xs">
+            <label class="flex items-center gap-1.5 font-semibold text-slate-600" title="Only the face vectors are stored — the photo files are never saved. Delete the ZIP (and the Drive folder, if the photos came from a form) afterwards if you want no photo copies left anywhere.">
+                <input type="checkbox" name="vectors_only"> Vectors only — do not keep the photos
+            </label>
             <button type="submit" class="btn btn-primary btn-sm">Upload ZIP & Enrol Faces</button>
             <a id="bulkPhotosSampleLink" href="#" data-base="{{ url_for('students.bulk_photos_sample') }}" class="text-iba-blue font-semibold hover:underline opacity-50 pointer-events-none" aria-disabled="true">Download sample photos.csv for the selected class</a>
             <span id="bulkPhotosSampleHint" class="text-xs text-slate-400">Choose a class first.</span>
         </form>
+    </div>
+
+    <!-- Google Form link for face enrolment (v11, Option 2 — works
+         with NO deployment: students fill in YOUR Google Form and
+         upload their 3 photos there; you download the photos, ZIP
+         them with a photos.csv, and enrol them with Bulk Face
+         Enrolment above) -->
+    <div class="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm space-y-3">
+        <h3 class="text-sm font-bold text-slate-900 flex items-center">
+            <i class="fa-solid fa-file-lines text-iba-blue mr-2"></i> Google Form link for face enrolment
+        </h3>
+        <p class="text-xs text-slate-500 leading-relaxed">Students fill in your Google Form and upload their 3 photos there — no Attenova link needed. Resending the form link does NOT invalidate an earlier email (a form link does not expire); close the form when you are done collecting photos.</p>
+        <p class="text-xs text-slate-500 leading-relaxed">Your form must have these fields: <strong>Roll Number</strong> (short answer, required); <strong>Front photo</strong>, <strong>Left photo</strong>, <strong>Right photo</strong> (file upload, required). Ask students to name their photos <code>ROLLNUMBER_front.jpg</code> / <code>_left.jpg</code> / <code>_right.jpg</code> — for example <code>023-24-0001_front.jpg</code>.</p>
+        <form action="#" method="POST" id="ibaFormLinkForm" data-action-template="{{ url_for('students.save_form_link', class_id=999999) }}" class="flex flex-col md:flex-row gap-3 items-start md:items-center text-xs">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <label class="font-semibold text-slate-600" for="formLinkClass">For class:</label>
+            <select id="formLinkClass" required class="px-3 py-2 border focus:ring-2 focus:ring-iba-blue bg-white">
+                <option value="">— Choose a class —</option>
+                {% for g in classes %}
+                <option value="{{ g.id }}" data-form-url="{{ g.enrolment_form_url or '' }}">{{ g.display_name() }}</option>
+                {% endfor %}
+            </select>
+            <input type="url" name="enrolment_form_url" id="formLinkUrl" placeholder="https://docs.google.com/forms/..." aria-label="Google Form link" class="flex-grow px-3 py-2 border rounded-lg focus:ring-2 focus:ring-iba-blue min-w-[220px]">
+            <button type="submit" class="btn btn-primary btn-sm">Save link</button>
+            <button type="button" id="formLinkCopy" class="btn btn-secondary btn-sm">Copy link</button>
+        </form>
+        <p id="formLinkHint" class="text-xs text-slate-400">Choose a class first — the saved link for that class will appear here.</p>
     </div>
 
     <!-- Bulk face enrolment results (v9.2: renders here now) -->
@@ -318,6 +348,43 @@ document.getElementById('editClassDialog').addEventListener('click', function (e
     syncSampleLink();
 })();
 
+/* v11: the Google Form link follows the class picked — the saved
+   link for that class appears in the field, Save posts to that
+   class's form-link route, Copy copies the link. */
+(function () {
+    var select = document.getElementById('formLinkClass');
+    var form = document.getElementById('ibaFormLinkForm');
+    var urlInput = document.getElementById('formLinkUrl');
+    var copyBtn = document.getElementById('formLinkCopy');
+    var hint = document.getElementById('formLinkHint');
+    if (!select || !form) return;
+    function syncFormLink() {
+        var opt = select.options[select.selectedIndex];
+        var saved = opt ? (opt.getAttribute('data-form-url') || '') : '';
+        form.action = select.value
+            ? form.dataset.actionTemplate.replace('999999', select.value)
+            : '#';
+        urlInput.value = saved;
+        if (hint) hint.textContent = select.value
+            ? (saved ? 'Saved link for this class — edit it and Save to change it, or clear it and Save to remove it.'
+                     : 'No link saved for this class yet — paste your Google Forms link and Save.')
+            : 'Choose a class first — the saved link for that class will appear here.';
+    }
+    select.addEventListener('change', syncFormLink);
+    syncFormLink();
+    if (copyBtn) copyBtn.addEventListener('click', function () {
+        if (!urlInput.value) return;
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(urlInput.value);
+        } else {
+            urlInput.select();
+            document.execCommand('copy');
+        }
+        copyBtn.textContent = 'Copied';
+        setTimeout(function () { copyBtn.textContent = 'Copy link'; }, 1500);
+    });
+})();
+
 /* v9.3: create-class and register-student without a page reload.
    Both forms still work as normal POSTs (flash + redirect) when JS
    is off or the fetch itself fails — the fallback submits them. */
@@ -374,7 +441,7 @@ document.getElementById('editClassDialog').addEventListener('click', function (e
         });
     }
 
-    /* Register New Student: toast (with the new CMS ID + password),
+    /* Register New Student: toast (with the new Roll Number + password),
        reset the form, and bump that class card's student count. */
     var enrollForm = document.getElementById('ibaEnrollForm');
     if (enrollForm) {

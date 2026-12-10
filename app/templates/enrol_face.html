@@ -1,0 +1,87 @@
+{% extends 'auth_layout.html' %}
+{% block title %}Enrol your face - Attenova{% endblock %}
+
+{% block auth_form %}
+    <div class="text-center mb-6 iba-auth-compact">
+        <img src="{{ url_for('static', filename='img/logo.png') }}" alt="Attenova logo" class="w-16 h-16 object-contain mx-auto mb-2 rounded-2xl" onerror="this.style.display='none'">
+        <p class="font-bold text-lg tracking-wide text-iba-blue">Attenova</p>
+        <p class="text-xs text-slate-400 mb-2">Smart AI Attendance</p>
+        <div class="iba-auth-icon w-16 h-16 bg-slate-100 text-iba-blue rounded-full flex items-center justify-center mx-auto mb-2 text-2xl">
+            <i class="fa-solid fa-camera"></i>
+        </div>
+        <h1 class="text-2xl font-bold text-slate-900">Enrol your face</h1>
+        {% if student %}
+        <p class="text-xs text-slate-500 mt-1">{{ student.name }} &middot; Roll Number {{ student.roll_number }}{% if group %} &middot; {{ group.display_name() }}{% endif %}</p>
+        {% endif %}
+    </div>
+
+    {% if error %}
+        <div class="bg-rose-50 border border-rose-200 text-rose-600 rounded-lg px-4 py-3 text-sm text-center">
+            <i class="fa-solid fa-circle-exclamation mr-1"></i>{{ error }}
+        </div>
+        <p class="text-xs text-center text-slate-500 mt-4">
+            If you think this is a mistake, ask your teacher to send you a new link.
+        </p>
+    {% elif success %}
+        <div class="bg-blue-50 border border-iba-blue/30 text-iba-blue rounded-lg px-4 py-3 text-sm text-center">
+            <i class="fa-solid fa-circle-check mr-1"></i><strong>Done — your face is enrolled!</strong><br>
+            Your teacher can now mark your attendance with face recognition. You can close this page.
+        </div>
+    {% elif already_enrolled %}
+        <div class="bg-blue-50 border border-iba-blue/30 text-iba-blue rounded-lg px-4 py-3 text-sm text-center">
+            <i class="fa-solid fa-circle-check mr-1"></i><strong>Your face is already enrolled.</strong><br>
+            Nothing more to do — you can close this page.
+        </div>
+    {% else %}
+        <p class="text-sm text-slate-600 mb-4">
+            Upload 3 clear photos of yourself so Attenova can recognise you in class. Take them in good light, with your face clearly visible — no sunglasses, no cap, no other person in the frame.
+        </p>
+        {% if received %}
+        <p class="text-xs text-iba-blue bg-blue-50 border border-iba-blue/20 rounded-lg px-3 py-2 mb-4">
+            <i class="fa-solid fa-check mr-1"></i>Already received: {{ received | join(', ') }}. Upload only the ones still missing.
+        </p>
+        {% endif %}
+        {% if errors and errors.get('__all__') %}
+        <p class="text-xs text-rose-600 bg-rose-50 border border-rose-200 rounded-lg px-3 py-2 mb-4">{{ errors['__all__'] }}</p>
+        {% endif %}
+        <form method="POST" enctype="multipart/form-data" class="space-y-4">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            {% for angle in ['front', 'left', 'right'] %}
+            <div class="border rounded-lg p-3 {% if errors and errors.get(angle) %}border-rose-200 bg-rose-50{% else %}border-slate-200{% endif %}">
+                <label class="block text-xs font-semibold text-slate-600 mb-1">
+                    {{ {'front': '1. Front', 'left': '2. Left', 'right': '3. Right'}[angle] }} photo
+                    {% if angle in received %}<span class="text-iba-blue font-normal">&mdash; received</span>{% endif %}
+                </label>
+                <p class="text-xs text-slate-400 mb-2">
+                    {% if angle == 'front' %}Looking straight at the camera.{% elif angle == 'left' %}Your face turned slightly to your left.{% else %}Your face turned slightly to your right.{% endif %}
+                </p>
+                <input type="file" name="photo_{{ angle }}" accept="image/jpeg,image/png,image/webp" data-preview="preview_{{ angle }}" class="w-full text-sm text-slate-600">
+                <img id="preview_{{ angle }}" alt="" class="hidden mt-2 w-16 h-16 object-cover rounded-lg border border-slate-200">
+                {% if errors and errors.get(angle) %}
+                <p class="text-xs text-rose-600 mt-2"><i class="fa-solid fa-circle-exclamation mr-1"></i>{{ errors[angle] }}</p>
+                {% endif %}
+            </div>
+            {% endfor %}
+            <button type="submit" class="btn btn-primary w-full">Upload my photos</button>
+        </form>
+        <p class="text-xs text-center text-slate-500 mt-4">
+            Privacy: your photos are used only to recognise you for attendance in this class. They are never shared with anyone.
+        </p>
+        <script>
+        // Small preview for each chosen photo (no upload yet).
+        document.querySelectorAll('input[type="file"][data-preview]').forEach(function (input) {
+            input.addEventListener('change', function () {
+                var img = document.getElementById(input.getAttribute('data-preview'));
+                var file = input.files && input.files[0];
+                if (!file || !img) return;
+                var reader = new FileReader();
+                reader.onload = function (e) {
+                    img.src = e.target.result;
+                    img.classList.remove('hidden');
+                };
+                reader.readAsDataURL(file);
+            });
+        });
+        </script>
+    {% endif %}
+{% endblock %}

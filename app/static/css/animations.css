@@ -692,3 +692,119 @@ body.iba-reduce-motion *, body.iba-reduce-motion *::before, body.iba-reduce-moti
 .iba-filter-actions .btn { min-height: 0; height: 34px; }
 /* v8: Test Ping button, same height/baseline as the stream URL input. */
 .iba-btn-input { min-height: 0; height: 34px; }
+
+/* ---------- Settings v9.4: FAQ accordion ----------
+   The answer height animates with grid-template-rows 0fr -> 1fr
+   (no JS height measuring, no library). The inner div hides the
+   overflow; the chevron rotates when its item is open. */
+.iba-faq-q {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    width: 100%;
+    padding: 0.8rem 1rem;
+    text-align: left;
+    font-size: 0.8125rem;
+    font-weight: 600;
+    color: #1e293b;
+    background: transparent;
+    border: none;
+    cursor: pointer;
+}
+.iba-faq-q:hover { background: #f8fafc; }
+.iba-faq-item.iba-open .iba-faq-q { color: #003366; }
+.iba-faq-chevron {
+    font-size: 0.7rem;
+    color: #94a3b8;
+    flex-shrink: 0;
+    transition: transform 0.3s ease;
+}
+.iba-faq-item.iba-open .iba-faq-chevron { transform: rotate(180deg); color: #003366; }
+.iba-faq-a {
+    display: grid;
+    grid-template-rows: 0fr;
+    transition: grid-template-rows 0.3s ease;
+}
+.iba-faq-item.iba-open .iba-faq-a { grid-template-rows: 1fr; }
+.iba-faq-a-inner { overflow: hidden; }
+.iba-faq-a-inner p { padding: 0 1rem 0.9rem; }
+
+/* ---------- Settings v9.4: feedback star rating ----------
+   Five clickable stars; the chosen ones turn solid gold. */
+.iba-stars { display: flex; gap: 0.35rem; }
+.iba-star {
+    background: none;
+    border: none;
+    padding: 0.1rem;
+    font-size: 1.4rem;
+    line-height: 1;
+    color: #cbd5e1;
+    cursor: pointer;
+    transition: transform 0.12s ease, color 0.12s ease;
+}
+.iba-star:hover { transform: scale(1.15); }
+.iba-star.iba-on { color: var(--iba-gold); }
+
+/* ---------- Settings v9.4: change-password popup ----------
+   Native <dialog>, direct child of <body> (see base.html). The
+   backdrop is the dimmed page behind it. */
+.iba-dialog {
+    border: none;
+    border-radius: 1rem;
+    padding: 0;
+    width: min(92vw, 28rem);
+    box-shadow: 0 24px 60px rgba(2, 6, 23, 0.35);
+}
+.iba-dialog::backdrop {
+    background: rgba(2, 6, 23, 0.75);
+    backdrop-filter: blur(2px);
+}
+
+/* ---------- Settings v9.4: About Attenova shine ----------
+   A slow diagonal shine sweep across the navy header band —
+   subtle on purpose (low opacity, long pause between sweeps).
+   Disabled for prefers-reduced-motion and for the app's own
+   Reduce motion setting (body.iba-reduce-motion). */
+.iba-about-shine {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: -60%;
+    width: 45%;
+    background: linear-gradient(105deg, transparent 0%,
+        rgba(255, 255, 255, 0.14) 45%, rgba(255, 255, 255, 0.22) 50%,
+        rgba(255, 255, 255, 0.14) 55%, transparent 100%);
+    transform: skewX(-20deg);
+    animation: iba-shine 7s ease-in-out infinite;
+    pointer-events: none;
+}
+@keyframes iba-shine {
+    0% { left: -60%; }
+    55% { left: 130%; }
+    100% { left: 130%; }
+}
+@media (prefers-reduced-motion: reduce) {
+    .iba-about-shine { animation: none; display: none; }
+    .iba-faq-a { transition: none; }
+    .iba-faq-chevron { transition: none; }
+    .iba-star { transition: none; }
+}
+body.iba-reduce-motion .iba-about-shine { animation: none; display: none; }
+
+/* ---------- Settings v9.4: About feature icon chips ----------
+   Gold-tinted chip behind each feature icon, so the grid reads
+   as a designed set instead of loose icons. */
+.iba-feature-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 1.75rem;
+    height: 1.75rem;
+    margin-right: 0.4rem;
+    vertical-align: -0.45rem;
+    background: rgba(212, 175, 55, 0.14);
+    border: 1px solid rgba(212, 175, 55, 0.35);
+    border-radius: 0.5rem;
+    font-size: 0.8rem;
+}

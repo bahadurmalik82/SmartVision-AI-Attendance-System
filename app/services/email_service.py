@@ -357,3 +357,149 @@ def send_attendance_transcript(to_email, student_name, teacher_name,
     if sent:
         return True, f"Transcript sent to {to_email}."
     return False, error
+
+
+# ----------------------------------------------------------------------
+# Face enrolment by email (v11) — two options, same pattern as the
+# transcript / defaulter senders above: is_configured() guard, never
+# raise, teacher-name signature, NEVER any password in the email.
+# ----------------------------------------------------------------------
+_PHOTO_INSTRUCTIONS = (
+    "Please upload 3 clear photos of yourself:\n"
+    "  1. Front — looking straight at the camera\n"
+    "  2. Left — your face turned slightly to your left\n"
+    "  3. Right — your face turned slightly to your right\n"
+    "Take them in good light, with your face clearly visible — no "
+    "sunglasses, no cap, no other person in the frame."
+)
+
+
+def send_face_enrolment_invite(student, group, teacher_name, link):
+    """Direct invite (v11, Option 1): the email carries a one-time
+    link into Attenova itself. ``link`` is the absolute
+    /enrol-face/<token> URL; it expires after 7 days and works once.
+    Returns (sent: bool, message: str). Never raises."""
+    if not student.email:
+        return False, "No email address on file for this student."
+    if not is_configured():
+        return False, NOT_CONFIGURED_MSG
+
+    class_name = group.display_name() if group else "your class"
+    sender = os.environ.get("SMTP_FROM") or os.environ["SMTP_USER"]
+    msg = EmailMessage()
+    msg["Subject"] = (f"Enrol your face for attendance — {class_name} "
+                      "(Attenova)")
+    msg["From"] = sender
+    msg["To"] = student.email
+
+    lines = [f"Dear {student.name},", "",
+             f"Your teacher {teacher_name} is setting up face attendance "
+             f"for {class_name}, and needs your face photos so the system "
+             "can recognise you in class.",
+             "",
+             "Open this link and upload your photos:",
+             link, "",
+             _PHOTO_INSTRUCTIONS, "",
+             "This link works for 7 days and can be used once. If it has "
+             "expired, ask your teacher to send a new one.", "",
+             "Privacy: your photos are used only to recognise you for "
+             "attendance in this class. They are never shared with anyone.",
+             "",
+             f"— {teacher_name} (via Attenova)"]
+    msg.set_content("\n".join(lines))
+    html_body = (
+        f"<p>Dear {html.escape(student.name)},</p>"
+        f"<p>Your teacher {html.escape(teacher_name)} is setting up face "
+        f"attendance for {html.escape(class_name)}, and needs your face "
+        "photos so the system can recognise you in class.</p>"
+        "<p>Open this link and upload your photos:</p>"
+        f"<p><a href=\"{html.escape(link)}\">{html.escape(link)}</a></p>"
+        "<p>Please upload 3 clear photos of yourself:</p>"
+        "<ol><li>Front — looking straight at the camera</li>"
+        "<li>Left — your face turned slightly to your left</li>"
+        "<li>Right — your face turned slightly to your right</li></ol>"
+        "<p>Take them in good light, with your face clearly visible — no "
+        "sunglasses, no cap, no other person in the frame.</p>"
+        "<p>This link works for 7 days and can be used once. If it has "
+        "expired, ask your teacher to send a new one.</p>"
+        "<p>Privacy: your photos are used only to recognise you for "
+        "attendance in this class. They are never shared with anyone.</p>"
+        f"<p>— {html.escape(teacher_name)} (via Attenova)</p>")
+    msg.add_alternative(html_body, subtype='html')
+
+    sent, error = _send(msg)
+    if sent:
+        return True, f"Enrolment invite sent to {student.email}."
+    return False, error
+
+
+def send_face_enrolment_form_link(student, group, teacher_name, form_url):
+    """Google Form link (v11, Option 2): the email carries the
+    teacher's own Google Form link instead of an Attenova link — this
+    works with no deployment at all. A form link does not expire;
+    the teacher closes the form when done. Returns (sent: bool,
+    message: str). Never raises."""
+    if not student.email:
+        return False, "No email address on file for this student."
+    if not is_configured():
+        return False, NOT_CONFIGURED_MSG
+
+    class_name = group.display_name() if group else "your class"
+    sender = os.environ.get("SMTP_FROM") or os.environ["SMTP_USER"]
+    msg = EmailMessage()
+    msg["Subject"] = (f"Enrol your face for attendance — {class_name} "
+                      "(Attenova)")
+    msg["From"] = sender
+    msg["To"] = student.email
+
+    lines = [f"Dear {student.name},", "",
+             f"Your teacher {teacher_name} is setting up face attendance "
+             f"for {class_name}, and needs your face photos so the system "
+             "can recognise you in class.",
+             "",
+             "Fill in this form and upload your photos there:",
+             form_url, "",
+             _PHOTO_INSTRUCTIONS, "",
+             f"Name your photos like this (your Roll Number is "
+             f"{student.roll_number}):",
+             f"  {student.roll_number}_front.jpg",
+             f"  {student.roll_number}_left.jpg",
+             f"  {student.roll_number}_right.jpg",
+             "",
+             "Privacy: your form answers are visible only to your "
+             "teacher. Your photos are converted into face vectors and "
+             "are never stored as photos by Attenova when your teacher "
+             "uses Vectors-only enrolment.",
+             "",
+             f"— {teacher_name} (via Attenova)"]
+    msg.set_content("\n".join(lines))
+    html_body = (
+        f"<p>Dear {html.escape(student.name)},</p>"
+        f"<p>Your teacher {html.escape(teacher_name)} is setting up face "
+        f"attendance for {html.escape(class_name)}, and needs your face "
+        "photos so the system can recognise you in class.</p>"
+        "<p>Fill in this form and upload your photos there:</p>"
+        f"<p><a href=\"{html.escape(form_url)}\">"
+        f"{html.escape(form_url)}</a></p>"
+        "<p>Please upload 3 clear photos of yourself:</p>"
+        "<ol><li>Front — looking straight at the camera</li>"
+        "<li>Left — your face turned slightly to your left</li>"
+        "<li>Right — your face turned slightly to your right</li></ol>"
+        "<p>Take them in good light, with your face clearly visible — no "
+        "sunglasses, no cap, no other person in the frame.</p>"
+        f"<p>Name your photos like this (your Roll Number is "
+        f"{html.escape(student.roll_number)}):</p>"
+        f"<ul><li>{html.escape(student.roll_number)}_front.jpg</li>"
+        f"<li>{html.escape(student.roll_number)}_left.jpg</li>"
+        f"<li>{html.escape(student.roll_number)}_right.jpg</li></ul>"
+        "<p>Privacy: your form answers are visible only to your teacher. "
+        "Your photos are converted into face vectors and are never stored "
+        "as photos by Attenova when your teacher uses Vectors-only "
+        "enrolment.</p>"
+        f"<p>— {html.escape(teacher_name)} (via Attenova)</p>")
+    msg.add_alternative(html_body, subtype='html')
+
+    sent, error = _send(msg)
+    if sent:
+        return True, f"Form link sent to {student.email}."
+    return False, error
