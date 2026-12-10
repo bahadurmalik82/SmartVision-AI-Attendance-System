@@ -1,0 +1,8 @@
+/* Attenova Tailwind entry point (v11.0 offline fix).
+ * Compiled locally into tailwind.css — see tailwind.config.js.
+ * Do not edit tailwind.css by hand; edit this file or the
+ * templates and re-run the build command in tailwind.config.js.
+ */
+@tailwind base;
+@tailwind components;
+@tailwind utilities;

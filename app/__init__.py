@@ -478,13 +478,14 @@ def create_app(config_name='default'):
         response.headers['X-Frame-Options'] = 'SAMEORIGIN'
         response.headers['X-Content-Type-Options'] = 'nosniff'
         response.headers['Referrer-Policy'] = 'strict-origin-when-cross-origin'
-        # Tailwind + Font Awesome come from CDNs; the IP-webcam image
-        # comes from the phone on the local network (http:).
+        # Font Awesome comes from a CDN and Google Fonts from Google;
+        # Tailwind is bundled locally (app/static/css/tailwind.css).
+        # The IP-webcam image comes from the phone on the local network (http:).
         response.headers['Content-Security-Policy'] = (
             "default-src 'self'; "
             "script-src 'self' 'unsafe-inline' https://cdn.tailwindcss.com https://cdnjs.cloudflare.com; "
-            "style-src 'self' 'unsafe-inline' https://cdnjs.cloudflare.com https://cdn.tailwindcss.com; "
-            "font-src 'self' https://cdnjs.cloudflare.com; "
+            "style-src 'self' 'unsafe-inline' https://cdnjs.cloudflare.com https://cdn.tailwindcss.com https://fonts.googleapis.com; "
+            "font-src 'self' https://cdnjs.cloudflare.com https://fonts.gstatic.com; "
             "img-src 'self' data: http: https:; "
             "connect-src 'self' http: https:; "
             "frame-ancestors 'self'")

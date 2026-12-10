@@ -6,8 +6,8 @@
     <title>{% block title %}Attenova{% endblock %} - Attenova</title>
     <link rel="icon" type="image/png" href="{{ url_for('static', filename='img/logo.png') }}">
     <meta name="csrf-token" content="{{ csrf_token() }}">
-    <!-- Tailwind CSS CDN -->
-    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Tailwind CSS (compiled locally — works offline) -->
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/tailwind.css') }}">
     <!-- Font Awesome Icons -->
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
     <!-- Fraunces (classical display) + Inter (UI), with system fallbacks -->
@@ -16,22 +16,6 @@
     <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,700;9..144,800&family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
     <!-- Shared UI polish: sidebar, themed modal, subtle animations -->
     <link rel="stylesheet" href="{{ url_for('static', filename='css/animations.css') }}">
-    <script>
-        tailwind.config = {
-            theme: {
-                extend: {
-                    colors: {
-                        iba: {
-                            blue: '#003366',
-                            gold: '#D4AF37',
-                            dark: '#0A192F',
-                            accent: '#0D9488'
-                        }
-                    }
-                }
-            }
-        }
-    </script>
 </head>
 <body class="bg-slate-50 text-slate-900 min-h-screen font-sans">
 <script>
