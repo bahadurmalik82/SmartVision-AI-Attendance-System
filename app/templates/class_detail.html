@@ -35,17 +35,33 @@
                 <span class="text-xs text-slate-500 font-semibold">{{ pagination.total }} Students</span>
             </div>
             <!-- v9.1: the search box filters the shown students live
-                 as you type (name, roll no, CMS ID, email, password);
+                 as you type (name, roll no, email, password);
                  Search still runs the server search across the whole
                  class, and Clear resets it. -->
             <form method="get" action="{{ url_for('students.class_detail', class_id=group.id) }}" class="flex gap-2">
                 <div class="relative flex-grow">
                     <i class="fa-solid fa-magnifying-glass absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 text-xs"></i>
-                    <input type="text" name="q" value="{{ q }}" data-iba-search="ibaClassTable" placeholder="Search name, roll no, CMS ID, email or password..." class="w-full pl-8 pr-8 px-3 py-2 border rounded-lg text-sm focus:ring-2 focus:ring-iba-blue">
+                    <input type="text" name="q" value="{{ q }}" data-iba-search="ibaClassTable" placeholder="Search name, roll no, email or password..." class="w-full pl-8 pr-8 px-3 py-2 border rounded-lg text-sm focus:ring-2 focus:ring-iba-blue">
                     <button type="button" data-iba-search-clear="ibaClassTable" class="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 text-sm hidden" title="Clear search" aria-label="Clear search"><i class="fa-solid fa-xmark"></i></button>
                 </div>
                 <button type="submit" class="btn btn-primary btn-sm">Search</button>
                 {% if q %}<a href="{{ url_for('students.class_detail', class_id=group.id) }}" class="btn btn-secondary btn-sm">Clear</a>{% endif %}
+            </form>
+            <!-- v11: face enrolment by email — select students and send
+                 them a one-time enrolment link (direct) or the class's
+                 Google Form link. The checkboxes in the table below
+                 belong to this form (form="ibaEnrolForm"); the per-row
+                 buttons submit it too, with their student in the
+                 query string. -->
+            <form id="ibaEnrolForm" method="post" action="{{ url_for('students.send_enrolment_invites') }}" class="flex flex-wrap items-center gap-2">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <input type="hidden" name="return_to" value="{{ url_for('students.class_detail', class_id=group.id) }}">
+                <button type="button" class="btn btn-secondary btn-sm" data-iba-select-toggle="ibaClassTable">Select Students</button>
+                <button type="submit" name="method" value="direct" class="btn btn-primary btn-sm hidden" data-iba-select-send="ibaClassTable" data-iba-select-send-label="Send enrolment email" disabled>Send enrolment email</button>
+                <button type="submit" name="method" value="form" class="btn btn-secondary btn-sm hidden" data-iba-select-send="ibaClassTable" data-iba-select-send-label="Send form link" disabled>Send form link</button>
+                {% if not group.enrolment_form_url %}
+                <span class="text-xs text-slate-500">Save the Google Form link first (on the Students page) to send form links.</span>
+                {% endif %}
             </form>
         </div>
 
@@ -53,20 +69,20 @@
             <table id="ibaClassTable" class="w-full text-left text-xs iba-roster-table">
                 <thead class="bg-slate-100/70 text-slate-600 uppercase font-semibold">
                     <tr>
-                        <th class="p-3.5 w-[16%]">Roll No</th>
-                        <th class="p-3.5 w-[20%]">Name</th>
-                        <th class="p-3.5 w-[10%]">CMS ID</th>
-                        <th class="p-3.5 w-[18%]">Portal Password</th>
-                        <th class="p-3.5 w-[14%]">Face Vector Status</th>
+                        <th class="p-3.5 iba-select-col hidden"><input type="checkbox" data-iba-select-all="ibaClassTable" aria-label="Select all shown students"></th>
+                        <th class="p-3.5 w-[14%]">Roll No</th>
+                        <th class="p-3.5 w-[18%]">Name</th>
+                        <th class="p-3.5 w-[16%]">Portal Password</th>
+                        <th class="p-3.5 w-[16%]">Face Vector Status</th>
                         <th class="p-3.5 w-[22%] text-right">Actions</th>
                     </tr>
                 </thead>
                 <tbody class="divide-y divide-slate-100">
                     {% for s in students %}
-                    <tr class="hover:bg-slate-50/80 transition" data-iba-search="{{ s.roll_number }} {{ s.name }} {{ s.cms_id or '' }} {{ s.email or '' }} {{ s.portal_password_plain or '' }}">
+                    <tr class="hover:bg-slate-50/80 transition" data-iba-search="{{ s.roll_number }} {{ s.name }} {{ s.email or '' }} {{ s.portal_password_plain or '' }}">
+                        <td class="p-3.5 iba-select-col hidden">{% if not s.face_embedding_json %}<input type="checkbox" form="ibaEnrolForm" name="student_ids" value="{{ s.id }}" class="iba-row-select" aria-label="Select {{ s.name }}">{% endif %}</td>
                         <td class="p-3.5 font-bold text-iba-blue font-mono">{{ s.roll_number }}</td>
                         <td class="p-3.5 font-semibold text-slate-900">{{ s.name }}</td>
-                        <td class="p-3.5 font-mono font-bold text-iba-blue">{{ s.cms_id or '—' }}</td>
                         <td class="p-3.5">
                             {% if s.portal_password_plain %}
                             <span class="font-mono font-semibold" id="pw-{{ s.id }}">&bull;&bull;&bull;&bull;&bull;&bull;&bull;&bull;</span>
@@ -77,13 +93,22 @@
                             {% endif %}
                         </td>
                         <td class="p-3.5">
-                            {% if s.face_embedding_json %}
+                            {% set es = enrol_statuses.get(s.id) %}
+                            {% if es.state == 'enrolled' %}
                             <span class="bg-emerald-50 text-emerald-600 border border-emerald-200 px-2.5 py-0.5 rounded-full text-xs font-bold whitespace-nowrap">
-                                <i class="fa-solid fa-circle-check mr-1 text-emerald-600"></i> 128-D Enrolled
+                                <i class="fa-solid fa-circle-check mr-1 text-emerald-600"></i> Enrolled
+                            </span>
+                            {% elif es.state == 'invite_sent' %}
+                            <span class="bg-blue-50 text-iba-blue border border-iba-blue/30 px-2.5 py-0.5 rounded-full text-xs font-bold whitespace-nowrap">
+                                <i class="fa-solid fa-envelope mr-1"></i> Invite sent{% if es.date %} {{ es.date.strftime('%d %b') }}{% endif %}
+                            </span>
+                            {% elif es.state == 'form_sent' %}
+                            <span class="bg-amber-50 text-amber-600 border border-amber-200 px-2.5 py-0.5 rounded-full text-xs font-bold whitespace-nowrap">
+                                <i class="fa-solid fa-file-lines mr-1"></i> Form link sent{% if es.date %} {{ es.date.strftime('%d %b') }}{% endif %}
                             </span>
                             {% else %}
                             <span class="bg-slate-100 text-slate-700 border border-slate-200 px-2.5 py-0.5 rounded-full text-xs font-bold whitespace-nowrap">
-                                <i class="fa-solid fa-triangle-exclamation mr-1 text-slate-700"></i> Needs Photos
+                                <i class="fa-solid fa-triangle-exclamation mr-1 text-slate-700"></i> Not enrolled
                             </span>
                             {% endif %}
                         </td>
@@ -106,18 +131,32 @@
                                         Delete
                                     </button>
                                 </form>
+                                {# v11: face enrolment by email — only
+                                   while the student is not enrolled. The
+                                   buttons submit the shared #ibaEnrolForm
+                                   above, with this student in the query
+                                   string; the form-link button is disabled
+                                   until the class has a Google Form link. #}
+                                {% if not s.face_embedding_json %}
+                                <button type="submit" form="ibaEnrolForm" formaction="{{ url_for('students.send_enrolment_invites') }}?student_id={{ s.id }}" name="method" value="direct" class="text-iba-blue hover:text-iba-blue text-xs px-2 py-1 rounded border border-iba-blue/30" title="Email this student a one-time link to upload their 3 face photos">
+                                    Send enrolment email
+                                </button>
+                                <button type="submit" form="ibaEnrolForm" formaction="{{ url_for('students.send_enrolment_invites') }}?student_id={{ s.id }}" name="method" value="form" {% if not group.enrolment_form_url %}disabled title="Save the Google Form link first (on the Students page)"{% else %}title="Email this student the Google Form link to upload their 3 face photos"{% endif %} class="text-iba-blue hover:text-iba-blue text-xs px-2 py-1 rounded border border-iba-blue/30">
+                                    Send form link
+                                </button>
+                                {% endif %}
                             </div>
                         </td>
                     </tr>
                     {% else %}
                     <tr>
-                        <td colspan="6" class="p-8 text-center text-slate-400">
+                        <td colspan="5" class="p-8 text-center text-slate-400">
                             No students in this class yet. Add them from the Students page (Register form or CSV import).
                         </td>
                     </tr>
                     {% endfor %}
                     <tr data-iba-search-empty="ibaClassTable" style="display: none;">
-                        <td colspan="6" class="p-8 text-center text-slate-400">No students match your search.</td>
+                        <td colspan="5" class="p-8 text-center text-slate-400">No students match your search.</td>
                     </tr>
                 </tbody>
             </table>

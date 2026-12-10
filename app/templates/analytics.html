@@ -61,7 +61,7 @@
          below, so a per-class page opens with the same scope. -->
     <div class="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
         <h2 class="text-sm font-bold text-slate-900 mb-1">Search any student</h2>
-        <p class="text-xs text-slate-500 mb-3">Search by name, roll no, CMS ID or email — the student shows up no matter which class they are enrolled in.</p>
+        <p class="text-xs text-slate-500 mb-3">Search by name, roll no or email — the student shows up no matter which class they are enrolled in.</p>
         <form method="get" action="{{ url_for('analytics.index') }}" class="flex flex-col sm:flex-row gap-2">
             <input type="hidden" name="course" value="{{ selected_course }}">
             <input type="hidden" name="section" value="{{ selected_section }}">
@@ -69,7 +69,7 @@
             <input type="hidden" name="student_id" value="{{ selected_student_id }}">
             <div class="relative flex-1">
                 <i class="fa-solid fa-magnifying-glass absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 text-xs"></i>
-                <input type="text" name="q" value="{{ q }}" placeholder="Search name, roll no, CMS ID or email..." class="w-full pl-8 pr-3 py-2 border border-slate-300 rounded-lg text-sm focus:ring-2 focus:ring-iba-blue" aria-label="Search any student">
+                <input type="text" name="q" value="{{ q }}" placeholder="Search name, roll no or email..." class="w-full pl-8 pr-3 py-2 border border-slate-300 rounded-lg text-sm focus:ring-2 focus:ring-iba-blue" aria-label="Search any student">
             </div>
             <button type="submit" class="btn btn-primary"><i class="fa-solid fa-magnifying-glass mr-1"></i> Search</button>
             {% if q %}

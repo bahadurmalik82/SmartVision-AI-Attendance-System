@@ -11,7 +11,7 @@
         <div class="p-4 border-b border-slate-100 flex flex-wrap items-center gap-2">
             <div class="relative flex-grow min-w-[220px]">
                 <i class="fa-solid fa-magnifying-glass absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 text-xs"></i>
-                <input type="text" data-iba-search="ibaDefaultersTable" placeholder="Search name, roll no, CMS ID, email or password..." class="w-full pl-8 pr-8 py-2 border border-slate-300 rounded-lg text-sm focus:ring-2 focus:ring-iba-blue" aria-label="Search at-risk students">
+                <input type="text" data-iba-search="ibaDefaultersTable" placeholder="Search name, roll no, email or password..." class="w-full pl-8 pr-8 py-2 border border-slate-300 rounded-lg text-sm focus:ring-2 focus:ring-iba-blue" aria-label="Search at-risk students">
                 <button type="button" data-iba-search-clear="ibaDefaultersTable" class="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 text-sm hidden" title="Clear search" aria-label="Clear search"><i class="fa-solid fa-xmark"></i></button>
             </div>
             <button type="button" class="btn btn-secondary btn-sm" data-iba-select-toggle="ibaDefaultersTable">Select Students</button>
@@ -41,7 +41,7 @@
                     </thead>
                     <tbody class="divide-y divide-slate-100">
                         {% for d in defaulters %}
-                        <tr class="hover:bg-slate-50/80 transition" data-iba-search="{{ d.student.roll_number }} {{ d.student.name }} {{ d.student.cms_id or '' }} {{ d.student.email or '' }} {{ d.student.portal_password_plain or '' }}">
+                        <tr class="hover:bg-slate-50/80 transition" data-iba-search="{{ d.student.roll_number }} {{ d.student.name }} {{ d.student.email or '' }} {{ d.student.portal_password_plain or '' }}">
                             <td class="p-3.5 iba-select-col hidden"><input type="checkbox" name="student_ids" value="{{ d.student.id }}" class="iba-row-select" aria-label="Select {{ d.student.name }}"></td>
                             <td class="p-3.5 font-bold text-iba-blue">{{ d.student.roll_number }}</td>
                             <td class="p-3.5 font-semibold text-slate-900">{{ d.student.name }}</td>
@@ -105,7 +105,7 @@
         <div class="p-4 border-b border-slate-100 flex flex-wrap items-center gap-2">
             <div class="relative flex-grow min-w-[220px]">
                 <i class="fa-solid fa-magnifying-glass absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 text-xs"></i>
-                <input type="text" data-iba-search="ibaNonDefaultersTable" placeholder="Search name, roll no, CMS ID, email or password..." class="w-full pl-8 pr-8 py-2 border border-slate-300 rounded-lg text-sm focus:ring-2 focus:ring-iba-blue" aria-label="Search eligible students">
+                <input type="text" data-iba-search="ibaNonDefaultersTable" placeholder="Search name, roll no, email or password..." class="w-full pl-8 pr-8 py-2 border border-slate-300 rounded-lg text-sm focus:ring-2 focus:ring-iba-blue" aria-label="Search eligible students">
                 <button type="button" data-iba-search-clear="ibaNonDefaultersTable" class="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 text-sm hidden" title="Clear search" aria-label="Clear search"><i class="fa-solid fa-xmark"></i></button>
             </div>
             <button type="button" class="btn btn-secondary btn-sm" data-iba-select-toggle="ibaNonDefaultersTable">Select Students</button>
@@ -135,7 +135,7 @@
                     </thead>
                     <tbody class="divide-y divide-slate-100">
                         {% for d in non_defaulters %}
-                        <tr class="hover:bg-slate-50/80 transition" data-iba-search="{{ d.student.roll_number }} {{ d.student.name }} {{ d.student.cms_id or '' }} {{ d.student.email or '' }} {{ d.student.portal_password_plain or '' }}">
+                        <tr class="hover:bg-slate-50/80 transition" data-iba-search="{{ d.student.roll_number }} {{ d.student.name }} {{ d.student.email or '' }} {{ d.student.portal_password_plain or '' }}">
                             <td class="p-3.5 iba-select-col hidden"><input type="checkbox" name="student_ids" value="{{ d.student.id }}" class="iba-row-select" aria-label="Select {{ d.student.name }}"></td>
                             <td class="p-3.5 font-bold text-iba-blue">{{ d.student.roll_number }}</td>
                             <td class="p-3.5 font-semibold text-slate-900">{{ d.student.name }}</td>

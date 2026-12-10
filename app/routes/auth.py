@@ -27,8 +27,8 @@ import string
 from datetime import datetime, timedelta
 from urllib.parse import urlparse
 
-from flask import (Blueprint, current_app, flash, redirect, render_template,
-                   request, url_for)
+from flask import (Blueprint, current_app, flash, jsonify, redirect,
+                   render_template, request, url_for)
 from flask_login import current_user, login_required, login_user, logout_user
 
 from app import bcrypt, db
@@ -359,29 +359,55 @@ def resend_otp():
         pending, otp_note=f"A new code was sent to {email}.")
 
 
+def _is_fetch():
+    """True when the request is a fetch call (v9.3 no-reload updates):
+    the JS sends X-Requested-With, or asks for JSON outright."""
+    return (request.headers.get('X-Requested-With') == 'XMLHttpRequest'
+            or request.accept_mimetypes.best == 'application/json')
+
+
 @auth_bp.route('/change-password', methods=['GET', 'POST'])
 @login_required
 def change_password():
+    """Change the logged-in teacher's password (same fields and
+    validation as the standalone page: current password, new
+    password, confirm new password — new password at least 8
+    characters, with at least one letter and one digit).
+
+    v9.4: the Settings page opens this as a POPUP, not a new page.
+    The popup submits by fetch: a fetch gets JSON
+    ({ok: true} on success, {ok: false, error: "..."} otherwise)
+    so the error can be shown inline in the popup; a normal POST
+    keeps working exactly as before (flash + redirect). The
+    standalone /change-password page still works — it is just no
+    longer linked from Settings. On success a normal POST now
+    returns to Settings (it used to go to the Dashboard).
+    """
     if request.method == 'POST':
         current = request.form.get('current_password', '')
         new = request.form.get('new_password', '')
         confirm = request.form.get('confirm_password', '')
 
+        error = None
         if not current_user.check_password(current):
-            flash('Your current password is incorrect.', 'danger')
+            error = 'Your current password is incorrect.'
         elif new != confirm:
-            flash('New passwords do not match.', 'danger')
+            error = 'New passwords do not match.'
         else:
-            pw_error = validate_password(new)
-            if pw_error:
-                flash(pw_error, 'danger')
-            else:
-                current_user.set_password(new)
-                db.session.commit()
-                log_action('change_password',
-                           f'{current_user.email} changed their password.')
-                flash('Password changed successfully.', 'success')
-                return redirect(url_for('dashboard.index'))
+            error = validate_password(new)
+        if error:
+            if _is_fetch():
+                return jsonify({'ok': False, 'error': error})
+            flash(error, 'danger')
+        else:
+            current_user.set_password(new)
+            db.session.commit()
+            log_action('change_password',
+                       f'{current_user.email} changed their password.')
+            if _is_fetch():
+                return jsonify({'ok': True})
+            flash('Password changed successfully.', 'success')
+            return redirect(url_for('settings.index'))
     return render_template('change_password.html')
 
 

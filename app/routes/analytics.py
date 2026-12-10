@@ -222,7 +222,6 @@ def _analytics_context():
         matched = _my_students_query().filter(or_(
             Student.name.ilike(like),
             Student.roll_number.ilike(like),
-            Student.cms_id.ilike(like),
             Student.email.ilike(like))).all()
         matched_ids = {s.id for s in matched}
         for r in rows:
@@ -437,7 +436,7 @@ def defaulters():
                           + [(d, 'Eligible') for d in non_defaulter_list]):
             st = d['student']
             hay = ' '.join([st.name or '', st.roll_number or '',
-                            st.cms_id or '', st.email or '']).lower()
+                            st.email or '']).lower()
             if needle in hay:
                 group = st.class_group
                 search_results.append({

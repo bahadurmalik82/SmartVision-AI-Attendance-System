@@ -23,7 +23,7 @@
     <div class="p-4 border-b border-slate-100">
         <div class="relative max-w-md">
             <i class="fa-solid fa-magnifying-glass absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 text-xs"></i>
-            <input type="text" data-iba-search="{{ table_id }}" placeholder="Search name, roll no, CMS ID, email or password..." class="w-full pl-8 pr-8 py-2 border border-slate-300 rounded-lg text-sm focus:ring-2 focus:ring-iba-blue" aria-label="Search students">
+            <input type="text" data-iba-search="{{ table_id }}" placeholder="Search name, roll no, email or password..." class="w-full pl-8 pr-8 py-2 border border-slate-300 rounded-lg text-sm focus:ring-2 focus:ring-iba-blue" aria-label="Search students">
             <button type="button" data-iba-search-clear="{{ table_id }}" class="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 text-sm hidden" title="Clear search" aria-label="Clear search"><i class="fa-solid fa-xmark"></i></button>
         </div>
     </div>
@@ -44,7 +44,7 @@
             </thead>
             <tbody class="divide-y divide-slate-100">
                 {% for r in rows %}
-                <tr class="hover:bg-slate-50/80 transition" data-iba-search="{{ r.student.roll_number }} {{ r.student.name }} {{ r.student.cms_id or '' }} {{ r.student.email or '' }} {{ r.student.portal_password_plain or '' }}">
+                <tr class="hover:bg-slate-50/80 transition" data-iba-search="{{ r.student.roll_number }} {{ r.student.name }} {{ r.student.email or '' }} {{ r.student.portal_password_plain or '' }}">
                     <td class="p-3.5 font-bold text-iba-blue">{{ r.student.roll_number }}</td>
                     <td class="p-3.5 font-semibold text-slate-900">
                         {% if show_class is defined and show_class and r.class_group_id %}

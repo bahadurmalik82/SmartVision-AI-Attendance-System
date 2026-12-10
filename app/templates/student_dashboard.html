@@ -32,7 +32,7 @@
         <div class="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm flex flex-col sm:flex-row justify-between gap-4">
             <div>
                 <h1 class="text-2xl font-bold text-slate-900">{{ student.name }}</h1>
-                <p class="text-xs text-slate-500 mt-1 font-mono">{{ student.cms_id }} &middot; {{ student.roll_number }} &middot; {{ student.department }} &middot; {{ student.semester }} &middot; {{ student.section }}</p>
+                <p class="text-xs text-slate-500 mt-1 font-mono">{{ student.roll_number }} &middot; {{ student.department }} &middot; {{ student.semester }} &middot; {{ student.section }}</p>
             </div>
             <div class="text-left sm:text-right">
                 <span class="text-2xl font-bold {% if overall >= threshold %}text-emerald-600{% elif overall >= threshold - 5 %}text-slate-700{% else %}text-rose-600{% endif %}">{{ overall }}%</span>

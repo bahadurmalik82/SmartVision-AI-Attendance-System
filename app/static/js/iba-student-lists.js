@@ -2,7 +2,7 @@
    Works purely from data attributes, so any student table can opt in:
    - <input data-iba-search="TABLE_ID"> filters that table's rows live
      as the teacher types (no page reload). A row matches its visible
-     text plus its data-iba-search value (roll no, name, CMS ID, email,
+     text plus its data-iba-search value (roll no, name, email,
      portal password). Rows that do not match are hidden; when nothing
      matches, the row marked data-iba-search-empty="TABLE_ID" is shown.
    - <button data-iba-search-clear="TABLE_ID"> clears that search box.
@@ -10,9 +10,11 @@
      checkboxes and the Send Email button for that table ("Select
      Students" becomes "Done").
    - <input type="checkbox" data-iba-select-all="TABLE_ID"> in the
-     header checks all currently visible rows; the button marked
+     header checks all currently visible rows; every button marked
      data-iba-select-send="TABLE_ID" stays disabled until at least one
-     row is checked, and shows how many are selected. */
+     row is checked, and shows how many are selected (v11: a table
+     may have more than one such button, each with its own label in
+     data-iba-select-send-label). */
 (function () {
     'use strict';
 
@@ -48,17 +50,27 @@
         return out;
     }
 
+    function sendButtons(table) {
+        return Array.prototype.slice.call(document.querySelectorAll(
+            '[data-iba-select-send="' + table.id + '"]'));
+    }
+
     function syncSelectSend(table) {
-        var sendBtn = document.querySelector(
-            '[data-iba-select-send="' + table.id + '"]');
-        if (!sendBtn) return;
         var checked = 0;
         rowCheckboxes(table).forEach(function (cb) {
             if (cb.checked) checked += 1;
         });
-        sendBtn.disabled = checked === 0;
-        sendBtn.textContent = checked > 0
-            ? 'Send Email (' + checked + ')' : 'Send Email';
+        // v11: a table may have MORE than one bulk-send button (the
+        // class list has "Send enrolment email" and "Send form
+        // link"). Each button keeps its own label, from
+        // data-iba-select-send-label, or "Send Email" as before.
+        sendButtons(table).forEach(function (sendBtn) {
+            var label = sendBtn.getAttribute('data-iba-select-send-label')
+                        || 'Send Email';
+            sendBtn.disabled = checked === 0;
+            sendBtn.textContent = checked > 0
+                ? label + ' (' + checked + ')' : label;
+        });
         var allBox = table.querySelector('[data-iba-select-all]');
         if (allBox) {
             var visible = visibleRowCheckboxes(table);
@@ -110,9 +122,9 @@
             table.querySelectorAll('.iba-select-col').forEach(function (cell) {
                 cell.classList.toggle('hidden', !selecting);
             });
-            var sendBtn = document.querySelector(
-                '[data-iba-select-send="' + table.id + '"]');
-            if (sendBtn) sendBtn.classList.toggle('hidden', !selecting);
+            sendButtons(table).forEach(function (sendBtn) {
+                sendBtn.classList.toggle('hidden', !selecting);
+            });
             if (!selecting) {
                 rowCheckboxes(table).forEach(function (cb) {
                     cb.checked = false;

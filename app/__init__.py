@@ -10,7 +10,8 @@ from flask_bcrypt import Bcrypt
 from flask_sqlalchemy import SQLAlchemy
 from flask_wtf.csrf import CSRFProtect
 
-from app.config import config_by_name
+# NOTE (v11): config_by_name is NOT imported here any more — create_app
+# reads it from the live app.config module at call time (see below).
 
 # Initialize Flask extensions
 db = SQLAlchemy()
@@ -40,9 +41,12 @@ _V3_COLUMNS = {
 #     ONLY to the owning teacher (user requirement: a student who
 #     forgets their password asks the teacher). Never logged.
 # Backfill decision for existing rows (same change, runs on startup):
-#   cms_id NULL  -> next free CMS-xxxx in student.id order.
 #   password NULL -> a fresh random 8-char password (hash + plain copy).
-# After the backfill both NULL counts must be zero (checked + logged).
+#   v11: cms_id is NO LONGER backfilled or assigned — the Roll Number
+#   is the only student ID now. Legacy rows keep whatever CMS ID they
+#   already have; rows without one stay without one.
+# After the backfill the password NULL count must be zero (checked +
+# logged).
 _V4_COLUMNS = {
     'students': [('cms_id', 'VARCHAR(50)'),
                  ('portal_password_hash', 'VARCHAR(256)'),
@@ -75,6 +79,139 @@ _V9_COLUMNS = {
 }
 
 
+# Columns added in v9.4 (star rating on the feedback form).
+#   feedback.rating  INTEGER — 1–5 stars, NULL for feedback saved
+#   before v9.4 (shown as "No rating").
+_V10_COLUMNS = {
+    'feedback': [('rating', 'INTEGER')],
+}
+
+
+# Columns added in v11 (Google Form link for face enrolment, Option 2).
+#   class_groups.enrolment_form_url  VARCHAR(500) — the teacher's own
+#   Google Form link, NULL until the teacher saves one.
+_V11_COLUMNS = {
+    'class_groups': [('enrolment_form_url', 'VARCHAR(500)')],
+}
+
+
+# Attenova version — shown in footers. Bump it with every release.
+APP_VERSION = '11.0'
+
+
+def _sqlite_students_has_global_roll_unique(conn):
+    """True when the students table still has the OLD v9 rule: a
+    UNIQUE index on roll_number ALONE (one roll number in the whole
+    system). A fresh v11 table has no such index — it has the
+    composite (teacher_id, roll_number) unique instead — so this
+    returns False and the rebuild is skipped."""
+    rows = conn.exec_driver_sql(
+        "PRAGMA index_list(students)").fetchall()
+    for row in rows:
+        _seq, name, unique, _origin, _partial = row
+        if not unique:
+            continue
+        cols = [r[2] for r in conn.exec_driver_sql(
+            f"PRAGMA index_info({name})").fetchall()]
+        if cols == ['roll_number']:
+            return True
+    return False
+
+
+def _rebuild_students_table_sqlite(app):
+    """Rebuild the students table with the v11 rule (Roll Number
+    unique PER TEACHER).
+
+    SQLite cannot drop a UNIQUE constraint with ALTER TABLE, so the
+    table is rebuilt: new table with the composite unique, every row
+    copied exactly, old table dropped, new table renamed, plain
+    roll-number index recreated. Foreign keys are OFF during the
+    rebuild (PRAGMA foreign_keys is a no-op inside a transaction, so
+    this runs on the raw DBAPI connection, outside any transaction)
+    and back ON after; a foreign_key_check runs at the end and any
+    violation is logged, never fatal. Returns True when the table
+    was rebuilt, False when it already had the v11 rule.
+    """
+    from sqlalchemy import MetaData, Table, UniqueConstraint
+    from sqlalchemy.schema import CreateTable
+
+    from app.models import Student
+
+    engine = db.engine
+    with engine.connect() as conn:
+        if not _sqlite_students_has_global_roll_unique(conn):
+            return False
+
+    app.logger.info('v11 migration: rebuilding students table '
+                    '(Roll Number unique per teacher).')
+    raw = engine.raw_connection()
+    try:
+        cur = raw.cursor()
+        cur.execute('PRAGMA foreign_keys=OFF')
+        try:
+            cur.execute('BEGIN')
+            old = Student.__table__
+            cols = []
+            for c in old.columns:
+                nc = c.copy()
+                if nc.name == 'roll_number':
+                    nc.unique = False
+                cols.append(nc)
+            new_table = Table(
+                'students_new', MetaData(), *cols,
+                UniqueConstraint('teacher_id', 'roll_number',
+                                 name='uq_student_teacher_roll'))
+            ddl = str(CreateTable(new_table).compile(
+                dialect=engine.dialect))
+            cur.execute(ddl)
+            colnames = ', '.join(c.name for c in old.columns)
+            cur.execute(
+                f'INSERT INTO students_new ({colnames}) '
+                f'SELECT {colnames} FROM students')
+            cur.execute('DROP TABLE students')
+            cur.execute('ALTER TABLE students_new RENAME TO students')
+            cur.execute('CREATE INDEX ix_students_roll_number '
+                        'ON students (roll_number)')
+            raw.commit()
+        except Exception:
+            raw.rollback()
+            raise
+        finally:
+            cur.execute('PRAGMA foreign_keys=ON')
+        # Integrity check: nothing may point at a missing student now.
+        violations = raw.cursor().execute(
+            'PRAGMA foreign_key_check').fetchall()
+        if violations:
+            app.logger.warning(
+                'v11 migration: foreign_key_check found violations '
+                f'after the rebuild: {violations}')
+    finally:
+        raw.close()
+    app.logger.info('v11 migration: students table rebuilt.')
+    return True
+
+
+def _migrate_students_unique(app):
+    """Swap the students unique rule to v11 (Roll Number unique per
+    teacher). Runs before the ALTER loop, because the rebuild must
+    happen before any code reads students with the new model. Never
+    raises — a failure is logged and the app still starts (the old
+    rule then stays until the teacher fixes the database by hand).
+    Only SQLite is supported on this build (no MySQL here)."""
+    engine = db.engine
+    dialect = engine.dialect.name
+    try:
+        if dialect == 'sqlite':
+            _rebuild_students_table_sqlite(app)
+        else:
+            app.logger.warning(
+                'v11 migration: unknown dialect %s — students unique '
+                'rule not changed.', dialect)
+    except Exception as exc:
+        app.logger.warning(
+            f'v11 students unique migration skipped: {exc}')
+
+
 def _migrate_and_backfill(app):
     """Add v3 columns to an older database and fill sensible defaults.
 
@@ -92,9 +229,14 @@ def _migrate_and_backfill(app):
     # "no such column: students.cms_id". Combine the column lists
     # per table instead, keeping v3 -> v4 -> v5 order.
     _all_columns = {}
-    for _colset in (_V3_COLUMNS, _V4_COLUMNS, _V5_COLUMNS, _V9_COLUMNS):
+    for _colset in (_V3_COLUMNS, _V4_COLUMNS, _V5_COLUMNS, _V9_COLUMNS,
+                    _V10_COLUMNS, _V11_COLUMNS):
         for _table, _cols in _colset.items():
             _all_columns.setdefault(_table, []).extend(_cols)
+    # v11: the students unique rule changes FIRST (table rebuild on
+    # SQLite) — before the ALTER loop and before any backfill reads
+    # students with the new model.
+    _migrate_students_unique(app)
     engine = db.engine
     dialect = engine.dialect.name
     with engine.begin() as conn:
@@ -150,37 +292,31 @@ def _migrate_and_backfill(app):
             app.logger.info('Backfill: assigned legacy students/sessions '
                             'to the first teacher.')
 
-    # ---- v4 backfill: CMS ID + portal password for every student ----
+    # ---- v4 backfill: portal password for every student ----
     # Runs BEFORE any code reads the new columns (this function runs
     # inside create_app, before the first request). Idempotent: a
-    # student who already has a CMS ID / password is never touched,
-    # so running it twice is safe.
-    import re as _re
-    _highest = 0
-    for (_cid,) in db.session.query(Student.cms_id).all():
-        _m = _re.fullmatch(r'CMS-(\d+)', _cid or '')
-        if _m:
-            _highest = max(_highest, int(_m.group(1)))
+    # student who already has a password is never touched, so
+    # running it twice is safe.
+    # v11: CMS IDs are NO LONGER assigned — the Roll Number is the
+    # only student ID now. Legacy rows keep whatever CMS ID they
+    # already have (the column stays until the next version); rows
+    # without one simply stay without one, and login falls back to
+    # CMS ID only for those legacy rows.
     _changed = False
     for student in Student.query.order_by(Student.id).all():
-        if not student.cms_id:
-            _highest += 1
-            student.cms_id = f'CMS-{_highest:04d}'
-            _changed = True
         if not student.portal_password_hash:
             student.set_portal_password(generate_student_password())
             _changed = True
     if _changed:
         db.session.commit()
     # Verify: no required value may stay NULL after the backfill.
-    _null_cms = Student.query.filter(Student.cms_id.is_(None)).count()
     _null_pw = Student.query.filter(
         Student.portal_password_hash.is_(None)).count()
-    app.logger.info(f'v4 backfill: students without CMS ID: {_null_cms}; '
-                    f'students without portal password: {_null_pw}.')
-    if _null_cms or _null_pw:
+    app.logger.info(f'v4 backfill: students without portal password: '
+                    f'{_null_pw}.')
+    if _null_pw:
         app.logger.warning('v4 backfill INCOMPLETE — some students still '
-                           'have no CMS ID or password!')
+                           'have no portal password!')
 
     # ---- v5 backfill: class groups for every existing student/schedule ----
     # Runs AFTER the v3 teacher backfill above, so every student has a
@@ -289,7 +425,15 @@ def create_app(config_name='default'):
                 'python -c "import secrets; print(secrets.token_hex(32))"')
 
     app = Flask(__name__)
-    app.config.from_object(config_by_name.get(config_name, config_by_name['default']))
+    # v11: read the config registry from the live app.config module,
+    # not the dict bound at import time. A test reloads app.config
+    # (importlib.reload), which replaces the module's dict — a config
+    # registered after that reload (e.g. the v11 migration test's
+    # file-DB config) must still be found, instead of silently
+    # falling back to the default database.
+    from app.config import config_by_name as _live_configs
+    app.config.from_object(_live_configs.get(
+        config_name, _live_configs['default']))
 
     # ---- Logging: file (logs/attenova.log) + console, INFO level ----
     base_dir = Path(__file__).resolve().parent.parent
@@ -363,6 +507,7 @@ def create_app(config_name='default'):
     from app.routes.auth import auth_bp
     from app.routes.cameras import cameras_bp
     from app.routes.dashboard import dashboard_bp
+    from app.routes.enrolment import enrolment_bp
     from app.routes.landing import landing_bp
     from app.routes.settings import settings_bp
     from app.routes.student import student_bp
@@ -380,6 +525,9 @@ def create_app(config_name='default'):
     app.register_blueprint(student_bp)
     app.register_blueprint(student_portal_bp)
     app.register_blueprint(settings_bp)
+    # v11: public face-enrolment links (no login — the token is the
+    # only credential, like the OTP codes).
+    app.register_blueprint(enrolment_bp)
 
     # Setup User loader for Flask-Login. (v4: no account is ever
     # disabled — there is nobody above the teacher.)

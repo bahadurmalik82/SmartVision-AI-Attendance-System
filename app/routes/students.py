@@ -18,17 +18,20 @@ Upload safety: only real images (JPEG/PNG/WebP, checked with Pillow),
 at most ~5 MB decoded per photo; errors shown to the user are generic
 and the real exception is logged server-side.
 
-Student portal credentials (v4): every student gets a unique CMS ID
-(CMS-0001, CMS-0002, ...) and a random 8-character password when they
-are enrolled or imported. The teacher can see both on this page (and
-in the CSV export) so a student who forgets their password can ask
-the teacher. The password is also stored as a bcrypt hash for login.
+Student portal credentials (v4, v11): every student gets a random
+8-character password when they are enrolled or imported, and logs
+in with their Roll Number (v11 — the Roll Number is the ONLY
+student ID; CMS IDs are no longer generated or shown). The teacher
+can see the password on this page (and in the CSV export) so a
+student who forgets their password can ask the teacher. The
+password is also stored as a bcrypt hash for login.
 """
 import base64
 import csv
 import io
 import os
 import zipfile
+from datetime import datetime, timedelta
 
 from flask import (Blueprint, Response, current_app, flash, jsonify,
                    redirect, render_template, request, session as flask_session,
@@ -38,10 +41,14 @@ from PIL import Image
 from sqlalchemy import or_
 
 from app import db
-from app.models import (ClassGroup, Student, generate_student_password,
-                        get_or_create_class_group, next_cms_id)
+from app.models import (ClassGroup, FaceEnrolmentInvite, Student,
+                        generate_student_password,
+                        get_or_create_class_group)
 from app.ml_engine.feature_extractor import FaceFeatureExtractor
 from app.services.audit import log_action
+from app.services.email_service import (
+    is_configured, send_face_enrolment_form_link,
+    send_face_enrolment_invite)
 
 students_bp = Blueprint('students', __name__, url_prefix='/students')
 
@@ -108,6 +115,42 @@ def _open_valid_image(img_bytes, label):
     except Exception as exc:
         current_app.logger.warning(f'Image validation failed for {label}: {exc}')
         return None, f'{label} is not a valid image file.'
+
+
+def _enrolment_statuses(students):
+    """Face Vector Status per student (v11), one query for the page:
+    'Enrolled' wins over any invite; else the latest invite (unused)
+    decides between 'Invite sent' and 'Form link sent'; else
+    'Not enrolled'. Returns {student_id: {'state', 'label', 'date'}}."""
+    statuses = {}
+    if not students:
+        return statuses
+    ids = [s.id for s in students]
+    invites = (FaceEnrolmentInvite.query
+               .filter(FaceEnrolmentInvite.student_id.in_(ids))
+               .order_by(FaceEnrolmentInvite.created_at.desc(),
+                         FaceEnrolmentInvite.id.desc())
+               .all())
+    latest = {}
+    for inv in invites:
+        latest.setdefault(inv.student_id, inv)
+    for s in students:
+        if s.face_embedding_json:
+            statuses[s.id] = {'state': 'enrolled', 'label': 'Enrolled',
+                              'date': None}
+            continue
+        inv = latest.get(s.id)
+        if inv is None or inv.used_at is not None:
+            statuses[s.id] = {'state': 'not_enrolled',
+                              'label': 'Not enrolled', 'date': None}
+        elif inv.method == 'form':
+            statuses[s.id] = {'state': 'form_sent',
+                              'label': 'Form link sent',
+                              'date': inv.sent_at}
+        else:
+            statuses[s.id] = {'state': 'invite_sent',
+                              'label': 'Invite sent', 'date': inv.sent_at}
+    return statuses
 
 
 def _class_for_enrolment(form):
@@ -278,7 +321,175 @@ def class_detail(class_id):
     pagination = query.paginate(page=page, per_page=PAGE_SIZE, error_out=False)
     return render_template('class_detail.html', group=group,
                            students=pagination.items,
-                           pagination=pagination, q=q)
+                           pagination=pagination, q=q,
+                           enrol_statuses=_enrolment_statuses(
+                               pagination.items))
+
+
+# ----------------------------------------------------------------------
+# Face enrolment by email (v11) — direct invite or Google Form link
+# ----------------------------------------------------------------------
+def _is_google_forms_url(url):
+    """True only for a Google Forms URL (docs.google.com/forms/...
+    or forms.gle/...). Anything else is rejected with a plain-words
+    error — the link goes to students, so it must be the real thing."""
+    from urllib.parse import urlparse
+    try:
+        parsed = urlparse(url.strip())
+    except ValueError:
+        return False
+    if parsed.scheme != 'https':
+        return False
+    host = (parsed.netloc or '').lower()
+    if host == 'forms.gle':
+        return True
+    return (host == 'docs.google.com'
+            and parsed.path.startswith('/forms/'))
+
+
+@students_bp.route('/enrolment-invites/send', methods=['POST'])
+@login_required
+def send_enrolment_invites():
+    """Send face-enrolment emails to selected students (v11).
+
+    Same select pattern as the transcript emails: checkboxes named
+    student_ids + one button per method (name="method",
+    value="direct" / "form"), or a per-row button posting a single
+    student_id. Resending revokes the old unused invite and creates
+    a fresh one. Students who are already enrolled, or have no email
+    on file, are skipped and named in the result message.
+    """
+    if not is_configured():
+        flash('Email is not set up yet, so no enrolment email was sent. '
+              'Add your Gmail app password in .env, restart, then try '
+              'again.', 'warning')
+        return redirect(_safe_return_to(url_for('students.index')))
+
+    method = request.form.get('method', 'direct')
+    if method not in ('direct', 'form'):
+        method = 'direct'
+    student_ids = request.form.getlist('student_ids', type=int)
+    # A per-row button posts its student in the query string of its
+    # formaction instead (the row's button submits the shared bulk
+    # form, so a hidden per-row field would be sent with EVERY
+    # submit, bulk ones included).
+    single = request.args.get('student_id', type=int)
+    if single:
+        student_ids = [single]
+    if not student_ids:
+        flash('Select at least one student first.', 'warning')
+        return redirect(_safe_return_to(url_for('students.index')))
+
+    students = (Student.query.filter(
+                    Student.id.in_(student_ids),
+                    Student.teacher_id == current_user.id)
+                .order_by(Student.roll_number).all())
+    if not students:
+        flash('Those students were not found.', 'warning')
+        return redirect(_safe_return_to(url_for('students.index')))
+
+    # The token helper lives in the enrolment blueprint; imported
+    # here (not at the top) because that blueprint imports this
+    # module for the photo validation helpers.
+    from app.routes.enrolment import make_enrolment_token
+
+    sent, skipped_enrolled, skipped_no_email, skipped_no_form = [], [], [], []
+    for student in students:
+        if student.face_embedding_json:
+            skipped_enrolled.append(student.name)
+            continue
+        if not student.email:
+            skipped_no_email.append(student.name)
+            continue
+        group = (ClassGroup.query.get(student.class_group_id)
+                 if student.class_group_id else None)
+        if method == 'form':
+            if group is None or not group.enrolment_form_url:
+                skipped_no_form.append(student.name)
+                continue
+            form_url = group.enrolment_form_url
+        # Resending revokes the old unused invite for this method.
+        FaceEnrolmentInvite.query.filter_by(
+            student_id=student.id, method=method,
+            used_at=None).delete(synchronize_session=False)
+        invite = FaceEnrolmentInvite(
+            student_id=student.id, teacher_id=current_user.id,
+            method=method)
+        db.session.add(invite)
+        db.session.flush()
+        if method == 'direct':
+            token, token_hash = make_enrolment_token(invite.id)
+            invite.token_hash = token_hash
+            invite.expires_at = (datetime.utcnow()
+                                 + timedelta(days=7))
+            link = url_for('enrolment.enrol_face', token=token,
+                           _external=True)
+            ok, _msg = send_face_enrolment_invite(
+                student, group, current_user.name, link)
+        else:
+            link = form_url
+            ok, _msg = send_face_enrolment_form_link(
+                student, group, current_user.name, link)
+        if not ok:
+            db.session.rollback()
+            flash('The email could not be sent. Check your email '
+                  'settings and try again.', 'danger')
+            return redirect(_safe_return_to(url_for('students.index')))
+        invite.sent_at = datetime.utcnow()
+        db.session.commit()
+        sent.append(student.name)
+        log_action('face_enrolment_invite_sent',
+                   f'{method} enrolment email sent to {student.name} '
+                   f'({student.roll_number}).')
+
+    parts = []
+    if sent:
+        what = ('enrolment email' if method == 'direct'
+                else 'form link email')
+        parts.append(f'Sent {what} to {len(sent)} student(s): '
+                     f'{", ".join(sent)}.')
+    if skipped_enrolled:
+        parts.append(f'Already enrolled, skipped: '
+                     f'{", ".join(skipped_enrolled)}.')
+    if skipped_no_email:
+        parts.append(f'No email on file, skipped: '
+                     f'{", ".join(skipped_no_email)} — add their email '
+                     f'first (edit the student), then send again.')
+    if skipped_no_form:
+        parts.append(f'No Google Form link saved for their class, '
+                     f'skipped: {", ".join(skipped_no_form)} — Save the '
+                     f'Google Form link first (on the Students page).')
+    flash(' '.join(parts), 'success' if sent else 'warning')
+    return redirect(_safe_return_to(url_for('students.index')))
+
+
+@students_bp.route('/classes/<int:class_id>/form-link', methods=['POST'])
+@login_required
+def save_form_link(class_id):
+    """Save the class's Google Form link for face enrolment (v11,
+    Option 2). Only a real Google Forms URL is accepted."""
+    group = _get_my_class(class_id)
+    url = (request.form.get('enrolment_form_url') or '').strip()
+    if not url:
+        group.enrolment_form_url = None
+        db.session.commit()
+        log_action('enrolment_form_link_cleared',
+                   f'Google Form link removed for {group.display_name()}.')
+        flash('Google Form link removed for this class.', 'info')
+        return redirect(url_for('students.index'))
+    if not _is_google_forms_url(url):
+        flash('That is not a Google Forms link. Paste the link from '
+              'Google Forms (it starts with '
+              'https://docs.google.com/forms/... or https://forms.gle/...).',
+              'danger')
+        return redirect(url_for('students.index'))
+    group.enrolment_form_url = url
+    db.session.commit()
+    log_action('enrolment_form_link_saved',
+               f'Google Form link saved for {group.display_name()}.')
+    flash('Google Form link saved. Students of this class can now be '
+          'sent the form link by email.', 'success')
+    return redirect(url_for('students.index'))
 
 
 # ----------------------------------------------------------------------
@@ -298,7 +509,11 @@ def enroll():
         flash(message, "danger")
         return redirect(_safe_return_to(url_for('students.index')))
 
-    existing = Student.query.filter_by(roll_number=roll_number).first()
+    # v11: a roll number is unique PER TEACHER — a roll that exists
+    # under ANOTHER teacher is fine here; only this teacher's own
+    # duplicate is rejected.
+    existing = Student.query.filter_by(
+        teacher_id=current_user.id, roll_number=roll_number).first()
     if existing:
         message = f"Student with Roll No '{roll_number}' is already registered."
         if _is_fetch():
@@ -317,20 +532,19 @@ def enroll():
         email=email,
         teacher_id=current_user.id,
         class_group_id=group.id,
-        cms_id=next_cms_id(),
     )
     new_student.set_portal_password(password)
     db.session.add(new_student)
     db.session.commit()
-    log_action('student_add', f'{roll_number} — {name} ({new_student.cms_id}) into {group.display_name()}.')
+    log_action('student_add', f'{roll_number} — {name} into {group.display_name()}.')
     message = (f"Student '{name} ({roll_number})' registered into "
-               f"{group.display_name()}! CMS ID: {new_student.cms_id} — "
+               f"{group.display_name()}! Roll Number: {roll_number} — "
                f"Password: {password}. Share these with the student so they "
                f"can log in on the Student Portal (shown here and on the "
                f"Students page). Now capture their face photos below.")
     if _is_fetch():
         # v9.3: no flash on a fetch — the message rides in the JSON
-        # (it carries the new CMS ID + password, so the teacher can
+        # (it carries the new Roll Number + password, so the teacher can
         # share them), and the page bumps that class card's count.
         total = Student.query.filter_by(class_group_id=group.id).count()
         return jsonify({
@@ -357,9 +571,8 @@ def reset_password(student_id):
     student.set_portal_password(new_password)
     db.session.commit()
     log_action('student_password_reset',
-               f'Password reset for {student.roll_number} '
-               f'({student.cms_id}).')
-    flash(f"New password for {student.name} ({student.cms_id}): "
+               f'Password reset for {student.roll_number}.')
+    flash(f"New password for {student.name} ({student.roll_number}): "
           f"{new_password}. Share it with the student — the old password "
           f"no longer works.", "success")
     return redirect(_safe_return_to(url_for('students.index')))
@@ -479,6 +692,19 @@ def delete(student_id):
             os.remove(photo_path)
         except OSError:
             pass
+    # v11: drop any half-finished direct-enrolment photos too (the
+    # <roll>_<angle>.jpg files a student uploaded through a link but
+    # never completed), and their open invites.
+    for angle in ('front', 'left', 'right'):
+        pending = os.path.join(current_app.config['UPLOAD_FOLDER'],
+                               f"{student.roll_number}_{angle}.jpg")
+        if os.path.exists(pending):
+            try:
+                os.remove(pending)
+            except OSError:
+                pass
+    FaceEnrolmentInvite.query.filter_by(
+        student_id=student.id).delete(synchronize_session=False)
 
     db.session.delete(student)
     db.session.commit()
@@ -511,10 +737,12 @@ def import_csv():
 
     Columns: roll_number, name, department, semester, section, email
     (+ optional password — blank means a random password is generated).
-    Every imported student gets a unique CMS ID + password. Duplicates
-    (roll number already exists) are skipped and counted in the summary.
-    When the teacher picked a class on the Students page, every row
-    goes into that class (the row's department / semester / section
+    Every imported student gets a password (v11: no CMS ID any more).
+    Duplicates (roll number already under THIS teacher) are skipped
+    and counted in the summary — a roll that exists under ANOTHER
+    teacher imports fine, because a roll number is unique per teacher
+    (v11). When the teacher picked a class on the Students page, every
+    row goes into that class (the row's department / semester / section
     are ignored); without a class, each row's own fields decide the
     class, as before.
     """
@@ -555,7 +783,10 @@ def import_csv():
             if not roll or not name:
                 skipped += 1
                 continue
-            if Student.query.filter_by(roll_number=roll).first():
+            # v11: the duplicate check is per teacher — a roll that
+            # exists under another teacher is NOT a duplicate here.
+            if Student.query.filter_by(teacher_id=current_user.id,
+                                       roll_number=roll).first():
                 skipped += 1
                 continue
             password = (row.get('password') or '').strip()
@@ -569,7 +800,6 @@ def import_csv():
                     (row.get('department') or 'Computer Science').strip(),
                     (row.get('semester') or '5th').strip(),
                     (row.get('section') or 'Section B').strip())
-            cms_id = next_cms_id()
             student = Student(
                 roll_number=roll, name=name,
                 department=group.department,
@@ -577,12 +807,10 @@ def import_csv():
                 section=group.section,
                 email=(row.get('email') or '').strip().lower() or None,
                 teacher_id=current_user.id,
-                class_group_id=group.id,
-                cms_id=cms_id)
+                class_group_id=group.id)
             student.set_portal_password(password)
             db.session.add(student)
-            db.session.flush()  # make cms_id visible to next_cms_id()
-            credentials.append((roll, cms_id, password))
+            credentials.append((roll, password))
             imported += 1
         db.session.commit()
     except Exception as exc:
@@ -595,12 +823,12 @@ def import_csv():
     log_action('students_import',
                f'{imported} imported, {skipped} skipped by {current_user.email}.')
     if credentials:
-        creds_text = '; '.join(f'{r} — {c} / {p}'
-                               for r, c, p in credentials)
+        creds_text = '; '.join(f'{r} — {p}'
+                               for r, p in credentials)
         flash(f'Import finished: {imported} student(s) imported, {skipped} '
               f'skipped (already exist or missing roll number / name). '
               f'New portal credentials — {creds_text}. '
-              f'CMS IDs and passwords are also shown on the Students page.',
+              f'Roll Numbers and passwords are also shown on the Students page.',
               'success')
     else:
         flash(f'Import finished: {imported} student(s) imported, {skipped} '
@@ -625,10 +853,10 @@ def export_csv():
     buf = io.StringIO()
     writer = csv.writer(buf)
     writer.writerow(['roll_number', 'name', 'department', 'semester',
-                     'section', 'email', 'cms_id', 'password'])
+                     'section', 'email', 'password'])
     for s in students:
         writer.writerow([s.roll_number, s.name, s.department, s.semester,
-                         s.section, s.email or '', s.cms_id or '',
+                         s.section, s.email or '',
                          s.portal_password_plain or ''])
     return Response(buf.getvalue(), mimetype='text/csv',
                     headers={'Content-Disposition':
@@ -673,7 +901,7 @@ def _bulk_photo_failure(roll, name, issue, solution):
             'issue': issue, 'solution': solution}
 
 
-def _run_bulk_photos(zip_bytes, group):
+def _run_bulk_photos(zip_bytes, group, vectors_only=False):
     """Work a bulk-photos ZIP for one class.
 
     Returns (enrolled, failed, error): enrolled / failed are the
@@ -683,6 +911,11 @@ def _run_bulk_photos(zip_bytes, group):
     when all 3 angles are present, valid and sharp enough — any
     problem is reported per student, and the other students still
     get enrolled.
+
+    v11 — vectors_only: when True, the photos are read, their
+    embeddings computed, and the photo bytes DISCARDED — no file is
+    ever written to data/student_photos/. Default False (current
+    behaviour: the front photo is saved, as today).
     """
     enrolled, failed = [], []
     try:
@@ -737,8 +970,16 @@ def _run_bulk_photos(zip_bytes, group):
                         'Keep only one row for this student and re-upload.'))
                     continue
                 seen_rolls.add(roll)
-                student = Student.query.filter_by(roll_number=roll).first()
-                if student is None or student.teacher_id not in (current_user.id, None):
+                # v11: the lookup is scoped to this teacher — a roll
+                # that exists only under another teacher is "not
+                # enrolled yet" here (no probing). Legacy rows with
+                # teacher_id NULL are still found, as before.
+                student = Student.query.filter_by(
+                    roll_number=roll, teacher_id=current_user.id).first()
+                if student is None:
+                    student = Student.query.filter_by(
+                        roll_number=roll, teacher_id=None).first()
+                if student is None:
                     failed.append(_bulk_photo_failure(
                         roll, '',
                         'This student is not enrolled yet.',
@@ -785,7 +1026,7 @@ def _run_bulk_photos(zip_bytes, group):
                         bad = f'{angle} photo: {msg}'
                         break
                     embeddings.append(FaceFeatureExtractor.extract_face_embedding(pil_img))
-                    if angle == 'front':
+                    if angle == 'front' and not vectors_only:
                         try:
                             photo_path = os.path.join(
                                 current_app.config['UPLOAD_FOLDER'],
@@ -843,7 +1084,9 @@ def bulk_photos():
         flash('Could not read that ZIP file.', 'danger')
         return redirect(url_for('students.index'))
 
-    enrolled, failed, error = _run_bulk_photos(zip_bytes, group)
+    vectors_only = request.form.get('vectors_only') == 'on'
+    enrolled, failed, error = _run_bulk_photos(zip_bytes, group,
+                                               vectors_only=vectors_only)
     if error:
         flash(error, 'danger')
         return redirect(url_for('students.index'))
@@ -853,14 +1096,22 @@ def bulk_photos():
         'enrolled': enrolled,
         'failed': failed,
         'total': len(enrolled) + len(failed),
+        'vectors_only': vectors_only,
     }
     log_action('bulk_photos',
                f'{len(enrolled)} face-enrolled, {len(failed)} failed in '
-               f'{group.display_name()}.')
+               f'{group.display_name()}'
+               f'{" (vectors only — no photos kept)" if vectors_only else ""}.')
     if failed:
         flash(f'Bulk face enrolment finished: {len(enrolled)} student(s) '
               f'enrolled, {len(failed)} had a problem — see the list below '
               f'for each one and how to fix it.', 'warning')
+    elif vectors_only:
+        flash(f'Bulk face enrolment finished: {len(enrolled)} student(s) '
+              f'enrolled with all 3 angles. Vectors only — no photo files '
+              f'were kept, so delete the ZIP (and the Drive folder, if the '
+              f'photos came from a form) when you no longer need them.',
+              'success')
     else:
         flash(f'Bulk face enrolment finished: {len(enrolled)} student(s) '
               f'enrolled with all 3 angles.', 'success')

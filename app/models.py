@@ -1,4 +1,3 @@
-import re
 import secrets
 import string
 from datetime import datetime
@@ -79,6 +78,11 @@ class ClassGroup(db.Model):
     department = db.Column(db.String(100), default='Computer Science')
     semester = db.Column(db.String(50), default='5th')
     section = db.Column(db.String(20), default='Section B')
+    # v11: the teacher's own Google Form link for face enrolment
+    # (Option 2 of email face enrolment). Students fill the form
+    # themselves; the teacher downloads the photos and enrols them
+    # with Bulk Face Enrolment. NULL = no link saved yet.
+    enrolment_form_url = db.Column(db.String(500), nullable=True)
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
 
     students = db.relationship('Student', backref='class_group', lazy=True,
@@ -219,11 +223,24 @@ class Schedule(db.Model):
 
 
 class Student(db.Model):
-    """Enrolled student details, metadata, and numerical face embeddings."""
+    """Enrolled student details, metadata, and numerical face embeddings.
+
+    v11 — ONE student ID: the Roll Number. It is unique PER TEACHER
+    (``UniqueConstraint('teacher_id', 'roll_number')``), so Teacher A
+    and Teacher B may each have a student with roll 023-24-0001, but
+    one teacher may never have the same roll number twice. The old
+    CMS ID is no longer generated or shown anywhere; the ``cms_id``
+    column stays in the database (legacy rows keep their value) and
+    is dropped in the next version.
+    """
     __tablename__ = 'students'
+    __table_args__ = (
+        db.UniqueConstraint('teacher_id', 'roll_number',
+                            name='uq_student_teacher_roll'),
+    )
 
     id = db.Column(db.Integer, primary_key=True)
-    roll_number = db.Column(db.String(50), unique=True, nullable=False, index=True) # e.g. "K21-1234"
+    roll_number = db.Column(db.String(50), nullable=False, index=True) # e.g. "K21-1234"
     name = db.Column(db.String(120), nullable=False)
     department = db.Column(db.String(100), default='Computer Science')
     semester = db.Column(db.String(50), default='5th')
@@ -241,6 +258,10 @@ class Student(db.Model):
     # in the database untouched so old databases keep working.
     pin_hash = db.Column(db.String(256), nullable=True)
     # v4: student portal login. CMS ID is unique (CMS-0001, CMS-0002, ...).
+    # v11: CMS IDs are NO LONGER generated, shown or used to log in —
+    # the Roll Number is the only student ID now. The column stays
+    # (legacy rows keep their value) and is dropped in the next
+    # version. Login still accepts a CMS ID for those legacy rows.
     # portal_password_plain is stored ON PURPOSE: the teacher must be
     # able to see every student's password so a student who forgets it
     # can ask the teacher. It is shown ONLY to the owning teacher, never
@@ -296,15 +317,53 @@ def generate_student_password(length=8):
             return pw
 
 
-def next_cms_id():
-    """Next free CMS ID (CMS-0001, CMS-0002, ...) — one above the
-    highest number already in use. Safe to call before inserting."""
-    highest = 0
-    for (cid,) in db.session.query(Student.cms_id).all():
-        m = re.fullmatch(r'CMS-(\d+)', cid or '')
-        if m:
-            highest = max(highest, int(m.group(1)))
-    return f'CMS-{highest + 1:04d}'
+class FaceEnrolmentInvite(db.Model):
+    """A face-enrolment invitation sent to one student (v11).
+
+    Two ways to enrol a face by email:
+    * ``direct`` — the email carries a one-time link into Attenova
+      itself (/enrol-face/<token>). The token is 256-bit random and
+      is NEVER stored — only its HMAC-SHA256 (keyed with the app
+      SECRET_KEY) lives in ``token_hash``, the same trick as the OTP
+      codes in app/routes/auth.py. Links expire after 7 days and are
+      single-use.
+    * ``form`` — the email carries the teacher's own Google Form
+      link instead. No token and no expiry (a form link does not
+      expire); the teacher closes the form when done. The student
+      fills the form, the teacher downloads the photos and enrols
+      them with Bulk Face Enrolment.
+    Resending revokes the old invite: the old unused row is deleted
+    and a fresh one is created. ``pending_embeddings`` holds the
+    face vectors of angles the student already uploaded through a
+    direct link (as JSON), so a failed angle can be retried without
+    re-uploading the good ones; it is cleared when enrolment
+    succeeds. The raw token is never stored or logged.
+    """
+    __tablename__ = 'face_enrolment_invites'
+
+    id = db.Column(db.Integer, primary_key=True)
+    student_id = db.Column(db.Integer, db.ForeignKey('students.id'),
+                           nullable=False)
+    teacher_id = db.Column(db.Integer, db.ForeignKey('teachers.id'),
+                           nullable=False)
+    method = db.Column(db.String(10), nullable=False, default='direct')
+    token_hash = db.Column(db.String(128), nullable=True)
+    expires_at = db.Column(db.DateTime, nullable=True)
+    used_at = db.Column(db.DateTime, nullable=True)
+    sent_at = db.Column(db.DateTime, nullable=True)
+    # JSON: {"front": [...128 floats...], "left": [...], ...} — angles
+    # already received through the direct link, waiting for the rest.
+    pending_embeddings = db.Column(db.Text, nullable=True)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+
+    student = db.relationship('Student', backref='enrolment_invites',
+                              lazy=True)
+    teacher = db.relationship('Teacher', backref='enrolment_invites',
+                              lazy=True)
+
+    def __repr__(self):
+        return (f"<FaceEnrolmentInvite {self.method} "
+                f"student:{self.student_id}>")
 
 
 class AttendanceSession(db.Model):
@@ -414,7 +473,11 @@ class Feedback(db.Model):
 
     One row per message. The list is shown on the Settings page
     (newest first) so the owner can read what was sent. The table
-    is created by db.create_all() — no migration needed.
+    is created by db.create_all() — no migration needed. The star
+    rating (v9.4, 1–5) is a new nullable column: feedback saved
+    before v9.4 has no rating and shows "No rating". It is added
+    to older databases by the v9.4 startup migration in
+    app/__init__.py, like teachers.qualification was in v9.3.
     """
     __tablename__ = 'feedback'
 
@@ -423,6 +486,7 @@ class Feedback(db.Model):
     name = db.Column(db.String(120), nullable=False)
     email = db.Column(db.String(150), nullable=False)
     message = db.Column(db.Text, nullable=False)
+    rating = db.Column(db.Integer, nullable=True)
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
 
     teacher = db.relationship('Teacher', backref='feedback_entries', lazy=True)

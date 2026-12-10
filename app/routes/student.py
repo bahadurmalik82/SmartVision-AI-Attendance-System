@@ -1,14 +1,19 @@
-"""Student portal (v4): CMS ID + password login.
+"""Student portal: Roll Number + password login (v11).
 
-Replaces the v3 roll-number + PIN portal. A student logs in with the
-CMS ID and password their teacher gave them (shown on the teacher's
-Students page). The dashboard shows ONLY that student's own
-attendance, computed from the real AttendanceRecord /
-AttendanceSession tables — never another student's data.
+v11: the Roll Number is the ONLY student ID — CMS IDs are no
+longer generated or shown, and login takes the roll number. The
+dashboard shows ONLY that student's own attendance, computed from
+the real AttendanceRecord / AttendanceSession tables — never
+another student's data.
 
-Security: wrong CMS ID and wrong password give the SAME generic
-message; logins are rate-limited (5 failed attempts per CMS ID + IP
-in 15 minutes), same hand-rolled pattern as teacher login.
+Security: wrong roll number and wrong password give the SAME generic
+message; logins are rate-limited (5 failed attempts per roll
+number + IP in 15 minutes), same hand-rolled pattern as teacher
+login. A roll number is unique PER TEACHER, so two teachers may
+share one — if a roll number matches students of several teachers,
+the student picks their teacher first (names only, no data leaked),
+then the password is checked against that teacher's student only.
+Legacy rows that still carry a CMS ID can still log in with it.
 """
 import math
 from datetime import datetime, timedelta
@@ -42,16 +47,16 @@ def _failed_recently(key):
     return attempts
 
 
-def _is_locked_out(cms_id, ip):
-    return len(_failed_recently((cms_id, ip))) >= MAX_FAILED
+def _is_locked_out(login_id, ip):
+    return len(_failed_recently((login_id, ip))) >= MAX_FAILED
 
 
-def _record_failed(cms_id, ip):
-    _FAILED.setdefault((cms_id, ip), []).append(datetime.now())
+def _record_failed(login_id, ip):
+    _FAILED.setdefault((login_id, ip), []).append(datetime.now())
 
 
-def _clear_failed(cms_id, ip):
-    _FAILED.pop((cms_id, ip), None)
+def _clear_failed(login_id, ip):
+    _FAILED.pop((login_id, ip), None)
 
 
 def _current_student():
@@ -68,7 +73,7 @@ def _login_required(view):
     @wraps(view)
     def wrapped(*args, **kwargs):
         if _current_student() is None:
-            flash('Please log in with your CMS ID and password first.',
+            flash('Please log in with your Roll Number and password first.',
                   'info')
             return redirect(url_for('student.login'))
         return view(*args, **kwargs)
@@ -82,28 +87,77 @@ def login():
         return redirect(url_for('student.dashboard'))
 
     if request.method == 'POST':
-        cms_id = request.form.get('cms_id', '').strip().upper()
+        # v11: the field is "Roll Number" now. The old form field
+        # name (cms_id) is still read as a fallback, so a stale
+        # cached login page keeps working.
+        login_id = (request.form.get('login_id')
+                    or request.form.get('cms_id') or '').strip().upper()
         password = request.form.get('password', '')
         ip = request.remote_addr or 'unknown'
 
-        if _is_locked_out(cms_id, ip):
+        if _is_locked_out(login_id, ip):
             flash('Too many failed login attempts. Please try again in '
                   '15 minutes.', 'danger')
             return render_template('student_login.html')
 
-        student = Student.query.filter_by(cms_id=cms_id).first()
-        # Same generic message for unknown CMS ID and wrong password.
+        # v11: the Roll Number is unique PER TEACHER, so one roll
+        # number can match students of several teachers. Exactly one
+        # match: check the password against it. Several matches: the
+        # student picks their teacher first (teacher names only —
+        # nothing about the other students leaks), then the password
+        # is checked against that teacher's student only.
+        matches = (Student.query.filter_by(roll_number=login_id).all()
+                   if login_id else [])
+        student = None
+        if len(matches) == 1:
+            student = matches[0]
+        elif len(matches) > 1:
+            raw_teacher = (request.form.get('teacher_id') or '').strip()
+            try:
+                teacher_id = int(raw_teacher) if raw_teacher else None
+            except ValueError:
+                teacher_id = None
+            if teacher_id is not None:
+                student = next((s for s in matches
+                                if s.teacher_id == teacher_id), None)
+            else:
+                from app.models import Teacher
+                choices = []
+                for s in matches:
+                    teacher = (Teacher.query.get(s.teacher_id)
+                               if s.teacher_id else None)
+                    choices.append({
+                        'teacher_id': s.teacher_id,
+                        'teacher_name': teacher.name if teacher
+                                        else 'Unknown teacher',
+                    })
+                # Same generic message — the picker itself reveals
+                # nothing except that this roll number exists under
+                # more than one teacher (which the student already
+                # knows: it is their own roll number).
+                return render_template(
+                    'student_login.html', teacher_choices=choices,
+                    login_id=login_id)
+        if student is None and not matches:
+            # Legacy fallback: rows that still carry a CMS ID (v10
+            # and older) can still log in with it. New rows have
+            # cms_id NULL, so this finds nothing for them.
+            student = (Student.query.filter_by(cms_id=login_id).first()
+                       if login_id else None)
+
+        # Same generic message for unknown roll number / CMS ID and
+        # wrong password.
         if student and student.check_portal_password(password):
-            _clear_failed(cms_id, ip)
+            _clear_failed(login_id, ip)
             session['student_id'] = student.id
-            session['student_cms_id'] = student.cms_id
             session.permanent = True
             return redirect(url_for('student.dashboard'))
 
-        _record_failed(cms_id, ip)
+        _record_failed(login_id, ip)
         current_app.logger.warning(
-            f'Failed student login for {cms_id} from {ip}.')
-        flash('Invalid CMS ID or password. Please try again.', 'danger')
+            f'Failed student login for {login_id} from {ip}.')
+        flash('Invalid Roll Number or password. Please try again.',
+              'danger')
 
     return render_template('student_login.html')
 
@@ -111,7 +165,6 @@ def login():
 @student_bp.route('/logout')
 def logout():
     session.pop('student_id', None)
-    session.pop('student_cms_id', None)
     flash('You have been logged out.', 'info')
     return redirect(url_for('landing.index'))
 
