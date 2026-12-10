@@ -140,7 +140,7 @@
 
             <div class="mx-4 my-3 border-t border-white/10"></div>
             <p class="iba-nav-section px-5 pb-2 text-xs font-bold uppercase tracking-widest text-slate-400">Account</p>
-            <a href="{{ url_for('student.login') }}" title="Student Portal — CMS ID login" data-tip="Student Portal"
+            <a href="{{ url_for('student.login') }}" title="Student Portal — Roll Number login" data-tip="Student Portal"
                class="iba-nav-link">
                 <i class="fa-solid fa-magnifying-glass"></i><span class="iba-nav-label">Student Portal</span></a>
             <a href="{{ url_for('settings.index') }}" title="Settings" data-tip="Settings"
@@ -189,7 +189,7 @@
             <!-- v8: one centred footer line — links next to the copyright,
                  clear spacing, no floating-right links. -->
             <footer class="iba-footer">
-                <p><span class="iba-footer-brand">Attenova</span> &mdash; Smart AI Attendance <span class="iba-footer-sep">&middot;</span> Crafted by <b>Bahadur Ali</b> <span class="iba-footer-sep">&middot;</span> v9.3 <span class="iba-footer-sep">&middot;</span> <a href="{{ url_for('dashboard.index') }}">Dashboard</a> <span class="iba-footer-sep">&middot;</span> <a href="{{ url_for('settings.index') }}">Settings</a></p>
+                <p><span class="iba-footer-brand">Attenova</span> &mdash; Smart AI Attendance <span class="iba-footer-sep">&middot;</span> Crafted by <b>Bahadur Ali</b> <span class="iba-footer-sep">&middot;</span> v11.0 <span class="iba-footer-sep">&middot;</span> <a href="{{ url_for('dashboard.index') }}">Dashboard</a> <span class="iba-footer-sep">&middot;</span> <a href="{{ url_for('settings.index') }}">Settings</a></p>
             </footer>
         </div>
     </div>
@@ -464,5 +464,11 @@
     </script>
 
     {% block scripts %}{% endblock %}
+
+    {# v9.4: page-level popups live here — direct children of <body>,
+       never inside .iba-page (whose animation transform would pin a
+       fixed element to the page box). Only Settings fills this block
+       (the change-password popup); other pages leave it empty. #}
+    {% block dialogs %}{% endblock %}
 </body>
 </html>
